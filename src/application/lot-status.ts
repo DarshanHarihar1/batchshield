@@ -1,6 +1,7 @@
 import {
   EVIDENCE_LABEL,
   formatGrouped,
+  normalizeSerial,
   type Containment,
   type ContainmentStatus,
   type Lot,
@@ -10,7 +11,7 @@ import {
   type SignalCalculation,
 } from '../core/index';
 import type { AppDeps } from './deps';
-import { issueIdsInLot, loadWorld, planPair, type World } from './recompute';
+import { issueIdsInLot, loadWorld, lotIdForIssue, planPair, type World } from './recompute';
 import { proposalStatus } from './viewer';
 
 export type LotNeedsEvidence = {
@@ -218,19 +219,41 @@ async function oneLot(
   return row;
 }
 
-export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promise<LotStatusResult> {
-  const world = await loadWorld(deps, deps.nowMs());
-  const wanted = input.lotId?.trim() ?? '';
-  if (!world) return { ok: true, lots: [], message: wanted ? 'No lot matches that id.' : 'No suspected lots.' };
-  const selected = world.lots
-    .filter((lot) => {
-      if (wanted) return lot.lotId === wanted;
-      return world.signals.some((signal) => signal.lotId === lot.lotId && signal.status === 'SUSPECTED');
-    })
-    .sort((a, b) => a.lotId.localeCompare(b.lotId));
-  if (wanted && selected.length === 0) return { ok: true, lots: [], message: 'No lot matches that id.' };
+/** A serial or request key resolves only through a ticket the caller can open, so a hidden request reveals nothing. */
+async function lotByToken(deps: AppDeps, world: World, token: string): Promise<Lot | undefined> {
+  const direct = world.lots.find((lot) => lot.lotId === token);
+  if (direct) return direct;
+  const serial = normalizeSerial(token);
+  const key = token.toLowerCase();
+  for (const unit of serial ? world.units.filter((item) => item.serial === serial && item.lot.status === 'RESOLVED') : []) {
+    const resolution = unit.lot;
+    if (resolution.status !== 'RESOLVED') continue;
+    if (await anyVisible(deps, unit.issueIds)) return world.lots.find((lot) => lot.lotId === resolution.lotId);
+  }
+  const ticket = world.tickets.find((record) => record.ticket.key.toLowerCase() === key);
+  if (!ticket || !(await deps.canSeeIssue(ticket.ticket.issueId))) return undefined;
+  const id = lotIdForIssue(world, ticket.ticket.issueId);
+  return id ? world.lots.find((lot) => lot.lotId === id) : undefined;
+}
+
+async function anyVisible(deps: AppDeps, issueIds: readonly string[]): Promise<boolean> {
+  for (const id of issueIds) if (await deps.canSeeIssue(id)) return true;
+  return false;
+}
+
+async function resolveQueriedLot(deps: AppDeps, world: World, lotId: string, serial: string, issueKey: string): Promise<Lot | undefined> {
+  for (const token of [lotId, serial, issueKey]) {
+    if (!token) continue;
+    const found = await lotByToken(deps, world, token);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+async function speakLots(deps: AppDeps, world: World, selected: Lot[]): Promise<LotStatusResult> {
+  const ordered = selected.slice().sort((a, b) => a.lotId.localeCompare(b.lotId));
   const raw: LotStatusLot[] = [];
-  for (const lot of selected) {
+  for (const lot of ordered) {
     const signal = world.signals.find((item) => item.lotId === lot.lotId);
     if (!signal) continue;
     raw.push(await oneLot(deps, world, lot, signal));
@@ -254,6 +277,28 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
     lots.push(spoken);
   }
   return { ok: true, lots, message: messageFor(raw) };
+}
+
+export async function lotStatus(
+  input: { lotId?: string; serial?: string; issueKey?: string },
+  deps: AppDeps,
+): Promise<LotStatusResult> {
+  const lotId = input.lotId?.trim() ?? '';
+  const serial = input.serial?.trim() ?? '';
+  const issueKey = input.issueKey?.trim() ?? '';
+  const token = lotId || serial || issueKey;
+  const world = await loadWorld(deps, deps.nowMs());
+  if (!token) {
+    if (!world) return { ok: true, lots: [], message: 'No suspected lots.' };
+    const suspected = world.lots.filter((lot) =>
+      world.signals.some((signal) => signal.lotId === lot.lotId && signal.status === 'SUSPECTED'),
+    );
+    return speakLots(deps, world, suspected);
+  }
+  if (!world) return { ok: true, lots: [], message: `No lot matches ${token}.` };
+  const lot = await resolveQueriedLot(deps, world, lotId, serial, issueKey);
+  if (!lot) return { ok: true, lots: [], message: `No lot matches ${token}.` };
+  return speakLots(deps, world, [lot]);
 }
 
 function signalWords(status: string): string {

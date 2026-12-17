@@ -17,11 +17,13 @@ const REQUIRED = [
   'effectiveDate',
 ] as const;
 
-function parseCsv(text: string): string[][] {
+function parseCsv(text: string): { ok: true; rows: string[][] } | { ok: false; error: string } {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
   let quote = false;
+  let line = 1;
+  let quoteLine = 1;
   const src = text.replace(/^\uFEFF/, '');
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
@@ -34,12 +36,22 @@ function parseCsv(text: string): string[][] {
           quote = false;
         }
       } else {
+        if (ch === '\n') line += 1;
+        else if (ch === '\r') {
+          line += 1;
+          if (src[i + 1] === '\n') {
+            cell += '\r\n';
+            i += 1;
+            continue;
+          }
+        }
         cell += ch;
       }
       continue;
     }
     if (ch === '"') {
       quote = true;
+      quoteLine = line;
       continue;
     }
     if (ch === ',') {
@@ -49,6 +61,7 @@ function parseCsv(text: string): string[][] {
     }
     if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i += 1;
+      line += 1;
       row.push(cell);
       cell = '';
       if (row.some((value) => value.trim().length > 0)) rows.push(row);
@@ -57,11 +70,12 @@ function parseCsv(text: string): string[][] {
     }
     cell += ch;
   }
+  if (quote) return { ok: false, error: `Line ${quoteLine} has an unclosed quote` };
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     if (row.some((value) => value.trim().length > 0)) rows.push(row);
   }
-  return rows;
+  return { ok: true, rows };
 }
 
 function headerIndex(header: string[]): Map<string, number> {
@@ -112,7 +126,9 @@ export function parseLotsCsv(
   text: string,
   meta: { importedBy: string; importedAt: string },
 ): { ok: true; lots: Lot[] } | { ok: false; errors: string[] } {
-  const table = parseCsv(text);
+  const parsed = parseCsv(text);
+  if (!parsed.ok) return { ok: false, errors: [parsed.error] };
+  const table = parsed.rows;
   if (table.length === 0) return { ok: false, errors: ['CSV has no header row'] };
   const header = table[0] ?? [];
   const cols = headerIndex(header);

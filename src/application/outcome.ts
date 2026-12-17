@@ -1,10 +1,36 @@
-import { checkOutcome, normalizeSerial, type OutcomeKind } from '../core/index';
+import { randomUUID } from 'node:crypto';
+import { checkOutcome, normalizeSerial, type OutcomeKind, type OutcomeRecord } from '../core/index';
 import type { AppDeps } from './deps';
 import { loadWorld, planPair, seesEveryUnitIssue, type World } from './recompute';
 
+const LOCK_TRIES = 25;
+const LOCK_GAP_MS = 20;
+
 export type OutcomeResult =
   | { ok: true }
-  | { ok: false; reason: 'NOT_VISIBLE' | 'NO_GUIDANCE' | 'NOT_ACTIVE' | 'BAD_OUTCOME' | 'NO_INVESTIGATION' };
+  | { ok: false; reason: 'NOT_VISIBLE' | 'NO_GUIDANCE' | 'NOT_ACTIVE' | 'BAD_OUTCOME' | 'NO_INVESTIGATION' | 'BUSY' };
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function latestOutcome(outcomes: readonly OutcomeRecord[], unitId: string, routeActionId: string): OutcomeRecord | undefined {
+  let best: OutcomeRecord | undefined;
+  let bestAt = '';
+  let bestIndex = -1;
+  for (let index = 0; index < outcomes.length; index += 1) {
+    const record = outcomes[index];
+    if (!record || record.unitId !== unitId || record.routeActionId !== routeActionId) continue;
+    if (!best || record.recordedAt > bestAt || (record.recordedAt === bestAt && index > bestIndex)) {
+      best = record;
+      bestAt = record.recordedAt;
+      bestIndex = index;
+    }
+  }
+  return best;
+}
 
 function lotIdForIssue(world: World, issueId: string): string | undefined {
   const owned = world.units.find((unit) => unit.issueIds.includes(issueId));
@@ -56,14 +82,34 @@ export async function recordOutcome(
     return { ok: false, reason: 'BAD_OUTCOME' };
   }
   const outcome: OutcomeKind = kind;
-  await deps.putOutcome({
-    investigationId: investigation.investigationId,
-    unitId: unit.unitId,
-    serial: verdict.serial,
-    routeActionId: verdict.routeActionId,
-    outcome,
-    recordedBy: accountId,
-    recordedAt: new Date(deps.nowMs()).toISOString(),
-  });
-  return { ok: true };
+  const lockId = investigation.investigationId;
+  for (let attempt = 0; attempt < LOCK_TRIES; attempt += 1) {
+    const owner = randomUUID();
+    const got = await deps.acquireLock(lockId, owner, deps.nowMs());
+    if (got === 'BUSY') {
+      const current = await deps.listOutcomes(lockId);
+      if (latestOutcome(current, unit.unitId, verdict.routeActionId)?.outcome === outcome) return { ok: true };
+      await pause(LOCK_GAP_MS);
+      continue;
+    }
+    try {
+      const current = await deps.listOutcomes(lockId);
+      if (latestOutcome(current, unit.unitId, verdict.routeActionId)?.outcome === outcome) return { ok: true };
+      await deps.putOutcome({
+        investigationId: lockId,
+        unitId: unit.unitId,
+        serial: verdict.serial,
+        routeActionId: verdict.routeActionId,
+        outcome,
+        recordedBy: accountId,
+        recordedAt: new Date(deps.nowMs()).toISOString(),
+      });
+      return { ok: true };
+    } finally {
+      await deps.releaseLock(lockId, owner);
+    }
+  }
+  const last = await deps.listOutcomes(lockId);
+  if (latestOutcome(last, unit.unitId, verdict.routeActionId)?.outcome === outcome) return { ok: true };
+  return { ok: false, reason: 'BUSY' };
 }

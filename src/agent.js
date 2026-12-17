@@ -51,7 +51,13 @@ export async function safetyBrief(payload, context) {
 }
 
 export async function lotStatus(payload, context) {
-  const lotId = typeof payload?.lotId === 'string' ? payload.lotId : undefined;
-  const result = await readLotStatus({ ...(lotId ? { lotId } : {}) }, buildDeps());
+  const lotId = typeof payload?.lotId === 'string' ? payload.lotId.trim() : '';
+  const serial = typeof payload?.serial === 'string' ? payload.serial.trim() : '';
+  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim() : '';
+  const query = {};
+  if (lotId) query.lotId = lotId;
+  if (serial) query.serial = serial;
+  if (issueKey) query.issueKey = issueKey;
+  const result = await readLotStatus(query, buildDeps());
   return said(result, r => r.message);
 }

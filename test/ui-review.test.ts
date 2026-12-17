@@ -13,7 +13,18 @@ vi.mock('@forge/bridge', () => ({
 }));
 
 import { planColumnLabel } from '../src/application/lot-status';
-import { evidenceLine, requestBrowsePath } from '../src/frontend/panel.jsx';
+import {
+  containmentLabel,
+  evidenceLine,
+  guidanceText,
+  humanEnum,
+  outcomeText,
+  requestBrowsePath,
+  safetyLabel,
+  signalLabel,
+  stateLabel,
+  why,
+} from '../src/frontend/panel.jsx';
 import {
   estimateLinesText,
   holdLine,
@@ -35,6 +46,39 @@ describe('evidence lines', () => {
       .toBe('Physical damage check: No · confirmed');
     expect(evidenceLine({ key: 'SERIAL', status: 'CONFLICT', value: 'A' }))
       .toBe('Serial number: A · conflict');
+  });
+
+  it('turns an unmapped code into a sentence and never shows the raw code', () => {
+    expect(humanEnum('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(humanEnum('E-RLY-07')).toBe('');
+    expect(humanEnum('VH3-B2609-00412')).toBe('');
+    expect(humanEnum('RMA-1')).toBe('');
+    expect(signalLabel('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(signalLabel('SUSPECTED')).toBe('Suspected');
+    expect(signalLabel('nope')).toBe('Unknown');
+    expect(stateLabel('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(stateLabel('ELIGIBLE')).toBe('Eligible');
+    expect(guidanceText('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(guidanceText('ACTIVE')).toBe('Active');
+    expect(guidanceText('nope')).toBe('');
+    expect(outcomeText('NO_TROUBLE_FOUND')).toBe('no trouble found');
+    expect(outcomeText('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(containmentLabel('NONE')).toBe('No hold');
+    expect(containmentLabel('QUARANTINE')).toBe('Quarantine');
+    expect(containmentLabel('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(safetyLabel('NOT_ASSESSED')).toBe('Not assessed');
+    expect(safetyLabel('NOT_SAFETY')).toBe('Not a safety issue');
+    expect(safetyLabel('LOT_CONFLICT')).toBe('Lot conflict');
+    expect(why({ exclusionLabel: 'Installer not certified' })).toBe('Installer not certified');
+    expect(why({ exclusionLabel: 'LOT_CONFLICT' })).toBe('Lot conflict');
+    const line = evidenceLine({ key: 'SERIAL', status: 'LOT_CONFLICT', value: 'A' });
+    expect(line).toBe('Serial number: A · lot conflict');
+    expect(line).not.toContain('LOT_CONFLICT');
+    const coded = evidenceLine({ key: 'SERIAL', status: 'CONFIRMED', value: 'LOT_CONFLICT' });
+    expect(coded).toBe('Serial number: Lot conflict · confirmed');
+    expect(coded).not.toContain('LOT_CONFLICT');
+    expect(evidenceLine({ key: 'FAULT_CODE', status: 'UNCONFIRMED', value: 'E-RLY-07' }))
+      .toBe('Fault code: E-RLY-07 · unconfirmed');
   });
 
   it('links each request key to the issue', () => {

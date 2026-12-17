@@ -17,6 +17,8 @@ const SERIAL_RE = /^[A-Z0-9-]{2,40}$/;
 const SOURCE_REF_LIMIT = 500;
 const BOOLEAN_KEYS = new Set<EvidenceKey>(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
 const RECOMPUTE_BUDGET_MS = 15_000; // resolver cap is 25 s
+const LOCK_TRIES = 25;
+const LOCK_GAP_MS = 20;
 
 export type ConfirmResult =
   | { ok: true; evidenceId: string; previous: EvidenceValue[] }
@@ -87,6 +89,30 @@ function activeConfirmations(items: readonly EvidenceItem[], issueIds: Set<strin
   return mine.filter((item) => !superseded.has(item.evidenceId));
 }
 
+function previousValues(item: EvidenceItem, items: readonly EvidenceItem[]): EvidenceValue[] {
+  const byId = new Map(items.map((entry) => [entry.evidenceId, entry]));
+  const values: EvidenceValue[] = [];
+  for (const id of item.supersedes) {
+    const prior = byId.get(id);
+    if (prior) values.push(prior.value);
+  }
+  return values;
+}
+
+function sameConfirm(world: World, issueId: string, key: EvidenceKey, value: EvidenceValue): ConfirmResult | undefined {
+  const unit = world.units.find((item) => item.issueIds.includes(issueId));
+  if (!unit) return undefined;
+  const same = activeConfirmations(world.extra, new Set(unit.issueIds), key).find((entry) => entry.value === value);
+  if (!same) return undefined;
+  return { ok: true, evidenceId: same.evidenceId, previous: previousValues(same, world.extra) };
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 async function openInvestigationId(deps: AppDeps, lotId: string): Promise<string | undefined> {
   const pointer = await deps.getOpenInvestigationId(lotId);
   if (pointer) {
@@ -142,51 +168,69 @@ export async function confirmEvidence(
   const scope = await viewerMayConfirm(input, deps, seen);
   if (!scope.ok) return scope;
 
+  const unit = seen.units.find((item) => item.issueIds.includes(input.issueId));
+  const lotId = unit && unit.lot.status === 'RESOLVED' ? unit.lot.lotId : undefined;
+  let lockId = `confirm:${input.issueId}`;
+  if (lotId) {
+    const investigationId = await openInvestigationId(deps, lotId);
+    if (investigationId) lockId = investigationId;
+  }
+
   let evidenceId = '';
   let previous: EvidenceValue[] = [];
-  let release: (() => Promise<void>) | undefined;
-  try {
-    const unit = seen.units.find((item) => item.issueIds.includes(input.issueId));
-    const lotId = unit && unit.lot.status === 'RESOLVED' ? unit.lot.lotId : undefined;
-    if (lotId) {
-      const investigationId = await openInvestigationId(deps, lotId);
-      if (investigationId) {
-        const owner = randomUUID();
-        const got = await deps.acquireLock(investigationId, owner, deps.nowMs());
-        if (got === 'BUSY') return { ok: false, error: 'BUSY' };
-        release = () => deps.releaseLock(investigationId, owner);
-      }
+  let wrote = false;
+  for (let attempt = 0; attempt < LOCK_TRIES; attempt += 1) {
+    const owner = randomUUID();
+    const got = await deps.acquireLock(lockId, owner, deps.nowMs());
+    if (got === 'BUSY') {
+      const peeked = await loadWorld(deps, deps.nowMs());
+      const existing = peeked ? sameConfirm(peeked, input.issueId, parsed.key, parsed.value) : undefined;
+      if (existing) return existing;
+      await pause(LOCK_GAP_MS);
+      continue;
     }
+    try {
+      const world = await loadWorld(deps, deps.nowMs());
+      if (!world) return { ok: false, error: 'NO_CONFIG' };
+      const existing = sameConfirm(world, input.issueId, parsed.key, parsed.value);
+      if (existing) return existing;
+      const currentUnit = world.units.find((item) => item.issueIds.includes(input.issueId));
+      const currentTicket = await deps.getTicket(input.issueId);
+      if (!currentUnit || !currentTicket) return { ok: false, error: 'NO_UNIT' };
 
-    const world = await loadWorld(deps, deps.nowMs());
-    if (!world) return { ok: false, error: 'NO_CONFIG' };
-    const currentUnit = world.units.find((item) => item.issueIds.includes(input.issueId));
-    const currentTicket = await deps.getTicket(input.issueId);
-    if (!currentUnit || !currentTicket) return { ok: false, error: 'NO_UNIT' };
+      const nowIso = new Date(deps.nowMs()).toISOString();
+      const active = activeConfirmations(world.extra, new Set(currentUnit.issueIds), parsed.key);
+      const item: EvidenceItem = {
+        evidenceId: hashId('confirm', input.issueId, parsed.key, parsed.value, accountId, nowIso),
+        key: parsed.key,
+        value: parsed.value,
+        issueId: currentTicket.ticket.issueId,
+        ticketKey: currentTicket.ticket.key,
+        source: parsed.source,
+        sourceVersion: 'confirm',
+        observedAt: nowIso,
+        confirmed: true,
+        confirmedBy: accountId,
+        confirmedAt: nowIso,
+        supersedes: active.map((entry) => entry.evidenceId),
+      };
+      if (parsed.sourceRef) item.sourceRef = parsed.sourceRef;
+      await deps.putEvidence(item);
+      evidenceId = item.evidenceId;
+      previous = active.map((entry) => entry.value);
+      wrote = true;
+    } finally {
+      // Recompute takes the same lock. Release first or it would see BUSY and skip the new proposal.
+      await deps.releaseLock(lockId, owner);
+    }
+    if (wrote) break;
+  }
 
-    const nowIso = new Date(deps.nowMs()).toISOString();
-    const active = activeConfirmations(world.extra, new Set(currentUnit.issueIds), parsed.key);
-    const item: EvidenceItem = {
-      evidenceId: hashId('confirm', input.issueId, parsed.key, parsed.value, accountId, nowIso),
-      key: parsed.key,
-      value: parsed.value,
-      issueId: currentTicket.ticket.issueId,
-      ticketKey: currentTicket.ticket.key,
-      source: parsed.source,
-      sourceVersion: 'confirm',
-      observedAt: nowIso,
-      confirmed: true,
-      confirmedBy: accountId,
-      confirmedAt: nowIso,
-      supersedes: active.map((entry) => entry.evidenceId),
-    };
-    if (parsed.sourceRef) item.sourceRef = parsed.sourceRef;
-    await deps.putEvidence(item);
-    evidenceId = item.evidenceId;
-    previous = active.map((entry) => entry.value);
-  } finally {
-    // Recompute takes the same lock. Release first or it would see BUSY and skip the new proposal.
-    if (release) await release();
+  if (!wrote) {
+    const peeked = await loadWorld(deps, deps.nowMs());
+    const existing = peeked ? sameConfirm(peeked, input.issueId, parsed.key, parsed.value) : undefined;
+    if (existing) return existing;
+    return { ok: false, error: 'BUSY' };
   }
 
   const nowMs = deps.nowMs();
