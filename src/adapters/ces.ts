@@ -88,3 +88,10 @@ export async function putLedger(entry: LedgerEntry): Promise<void> {
   }
   await kvs.entity<LedgerEntry>(LEDGER).set(entry.actionId, value);
 }
+
+/** Removes every action record of an investigation, so a later run with the same ids starts clean. */
+export async function deleteLedger(investigationId: string): Promise<void> {
+  for (const entry of await listLedger(investigationId)) {
+    await kvs.entity<LedgerEntry>(LEDGER).delete(entry.actionId);
+  }
+}

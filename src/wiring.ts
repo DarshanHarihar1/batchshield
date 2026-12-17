@@ -1,4 +1,4 @@
-import { acquireLock, listLedger, putLedger, releaseLock } from './adapters/ces';
+import { acquireLock, deleteLedger, listLedger, putLedger, releaseLock } from './adapters/ces';
 import { findFieldIdsByName, getFieldOptions, readIssueForIntake } from './adapters/jira';
 import {
   canSeeIssue,
@@ -148,7 +148,10 @@ export function buildDemoDeps(): DemoRunDeps {
     putDemoRun,
     deleteTicket,
     deleteEvidenceForIssues,
-    deleteInvestigation: deleteInvestigationRecord,
+    deleteInvestigation: async (id) => {
+      await deleteLedger(id);
+      await deleteInvestigationRecord(id);
+    },
     createCustomerRequest,
     findDemoRequest,
     deleteIssue,

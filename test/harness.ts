@@ -273,6 +273,7 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
       }
     },
     deleteInvestigation: async (id) => {
+      for (const [key, entry] of ledger) if (entry.investigationId === id) ledger.delete(key);
       const stored = investigations.get(id);
       if (stored && openByLot.get(stored.lotId) === id) openByLot.delete(stored.lotId);
       investigations.delete(id);

@@ -181,6 +181,17 @@ describe('setup', () => {
     expect((await h.deps.getInvestigation('pre-inv'))?.investigationIssueId).toBe('pre-issue');
   });
 
+  it('runs again after a cleanup and opens a new investigation issue', async () => {
+    const h = harness({ seeded: false });
+    expect((await advanceDemoRun(input(h), h.demo)).ready).toBe(true);
+    await cleanupDemoRun({ deadlineMs: h.deps.nowMs() + 60_000 }, h.demo);
+    expect(h.issues).toHaveLength(0);
+    expect((await advanceDemoRun(input(h), h.demo)).ready).toBe(true);
+    const inv = await h.lot();
+    expect(inv.investigationIssueId).toBeTruthy();
+    expect(h.issues.some((issue) => issue.id === inv.investigationIssueId)).toBe(true);
+  });
+
   it('keeps a real investigation that opens during the demo run', async () => {
     const h = harness({ seeded: false });
     const early = await advanceDemoRun({ ...input(h), deadlineMs: h.deps.nowMs() }, h.demo);
