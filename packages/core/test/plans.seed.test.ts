@@ -172,6 +172,7 @@ describe('plan sequence (PLAN §12 money)', () => {
     const u415 = seed.bySerial(S('00415')).unitId;
     expect(after.guidance[u415]).toBe('WITHDRAWN');
     expect(after.remedy).toEqual([]);
+    expect(after.blocked).toEqual([]);
     expect(after.money).toMatchObject({ proposedCents: 0, appliedCents: 333000, underReviewCents: 0, withdrawnCents: 111000 });
     expect(ledger.find((e) => e.actionId === inv.guidance[u415]!.routeActionId)?.status).toBe('APPLIED');
   });
@@ -250,6 +251,8 @@ describe('plan diff rules', () => {
     const back = plan(inv, ledger, RAWS, [...CONFIRMATIONS, DAMAGE_415, undo]);
     expect(kinds(back.remedy)).toEqual(['ROUTE_UNIT']);
     expect(back.remedy[0]!.routingCycle).toBe(1);
+    expect(back.blocked).toEqual([]);
+    expect(back.reconcile).toEqual([]);
     inv = execute(inv, ledger, back.remedy);
     const done = plan(inv, ledger, RAWS, [...CONFIRMATIONS, DAMAGE_415, undo]);
     expect(done.money).toMatchObject({ appliedCents: 333000, withdrawnCents: 111000 });
