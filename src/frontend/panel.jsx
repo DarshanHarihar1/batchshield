@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
+  Box,
   Button,
-  DynamicTable,
   ErrorMessage,
   Form,
   Heading,
@@ -15,11 +15,22 @@ import ForgeReconciler, {
   ModalTransition,
   SectionMessage,
   Select,
+  Spinner,
   Stack,
   Text,
   Textfield,
+  xcss,
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
+
+const card = xcss({
+  backgroundColor: 'elevation.surface.raised',
+  padding: 'space.200',
+  borderColor: 'color.border',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderRadius: 'radius.medium',
+});
 
 const KEY_OPTIONS = [
   { label: 'Serial', value: 'SERIAL' },
@@ -38,6 +49,26 @@ const SOURCE_OPTIONS = [
 const YES_NO = [
   { label: 'Yes', value: 'yes' },
   { label: 'No', value: 'no' },
+];
+
+const HOLD_OPTIONS = [
+  { label: 'No hold', value: 'NONE' },
+  { label: 'Quarantine', value: 'QUARANTINE' },
+  { label: 'Inspect before use', value: 'INSPECT_BEFORE_USE' },
+  { label: 'Contained', value: 'CONTAINED' },
+];
+
+const SAFETY_OPTIONS = [
+  { label: 'Not assessed', value: 'NOT_ASSESSED' },
+  { label: 'Not a safety issue', value: 'NOT_SAFETY' },
+  { label: 'Possible reportable hazard', value: 'POSSIBLE_REPORTABLE' },
+];
+
+const OUTCOMES = [
+  ['REPAIRED_WITH_KIT', 'Repaired with kit'],
+  ['REPLACEMENT_REQUIRED', 'Replacement required'],
+  ['NO_TROUBLE_FOUND', 'No trouble found'],
+  ['UNRESOLVED', 'Unresolved'],
 ];
 
 const ESTIMATES = [
@@ -77,11 +108,46 @@ const REASON_TEXT = {
   NO_ISSUE: 'Open a request first.',
 };
 
+const REASON_PHRASE = {
+  CONFLICT: 'Confirmed values disagree',
+  EXCLUDED_BY_RULE: 'A policy exclusion applies',
+  ALREADY_REPLACED: 'A replacement was already shipped',
+  WRONG_COMPONENT: 'The component is not covered by the policy',
+  FAULT_NOT_COVERED: 'The fault code is not covered by the policy',
+  OUT_OF_WARRANTY: 'Out of warranty',
+  POLICY_MISSING: 'No active policy',
+  POLICY_RETIRED: 'The policy is retired',
+  POLICY_REVIEW_DUE: 'The policy is past its review date',
+  EVIDENCE_REQUIRED: 'Required evidence is missing or unconfirmed',
+  ALL_EVIDENCE_CONFIRMED: 'All required evidence is confirmed',
+};
+
+const EVIDENCE_LABEL = {
+  SERIAL: 'Serial number',
+  FAULT_CODE: 'Fault code',
+  INSTALLER_CERTIFIED: 'Installer certificate',
+  PHYSICAL_DAMAGE: 'Physical damage check',
+  REPLACEMENT_SHIPPED: 'Replacement already shipped check',
+};
+
+const BOOLEAN_KEYS = new Set(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
+
+const OUTCOME_OPTIONS = OUTCOMES.map(([value, label]) => ({ label, value }));
+
+const GROUP_LIMIT = 8;
+
+const rowCard = xcss({
+  backgroundColor: 'elevation.surface.raised',
+  padding: 'space.100',
+  borderColor: 'color.border',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderRadius: 'radius.medium',
+});
+
 function reasonText(reason) {
   return REASON_TEXT[reason] || 'Something went wrong. Try again.';
 }
-
-const BOOLEAN_KEYS = new Set(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
 
 function readValue(event) {
   if (typeof event === 'string') return event;
@@ -94,6 +160,25 @@ function readValue(event) {
 
 function optionOf(options, value) {
   return options.find((option) => option.value === value) || null;
+}
+
+function plainError(error) {
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  if (!text || text === 'undefined' || text === 'null') return 'Something went wrong. Try again.';
+  return text;
+}
+
+function cleanLine(line) {
+  if (typeof line !== 'string') return '';
+  const text = line.trim();
+  if (!text || text === 'undefined' || text === 'null') return '';
+  return text;
+}
+
+export function formatCount(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '0';
+  return amount.toLocaleString('en-US');
 }
 
 function money(cents) {
@@ -109,11 +194,8 @@ function money(cents) {
 }
 
 function outcomeText(kind) {
-  if (kind === 'REPAIRED_WITH_KIT') return 'repaired with kit';
-  if (kind === 'REPLACEMENT_REQUIRED') return 'replacement required';
-  if (kind === 'UNRESOLVED') return 'unresolved';
-  if (kind === 'NO_TROUBLE_FOUND') return 'no trouble found';
-  return '';
+  const match = OUTCOMES.find(([value]) => value === kind);
+  return match ? match[1].toLowerCase() : '';
 }
 
 function guidanceText(value) {
@@ -130,9 +212,11 @@ function guidanceAppearance(value) {
   return 'default';
 }
 
-function words(code) {
+function reasonPhrase(code) {
+  if (REASON_PHRASE[code]) return REASON_PHRASE[code];
   if (typeof code !== 'string' || !code) return '';
   const text = code.toLowerCase().replace(/_/g, ' ');
+  if (!text || text === 'undefined' || text === 'null') return '';
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -150,66 +234,135 @@ function day(iso) {
   return date.toLocaleString(undefined, { dateStyle: 'medium' });
 }
 
-function times(value) {
+function formatTimes(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '';
 }
 
-function appearance(state) {
-  if (state === 'ELIGIBLE') return 'success';
-  if (state === 'EXCLUDED') return 'removed';
-  if (state === 'NEEDS_EVIDENCE') return 'inprogress';
-  if (state === 'NOT_COVERED') return 'moved';
+export function signalAppearance(status) {
+  if (status === 'SUSPECTED') return 'moved';
+  if (status === 'NORMAL') return 'success';
   return 'default';
+}
+
+export function signalLabel(status) {
+  if (status === 'SUSPECTED') return 'Suspected';
+  if (status === 'NORMAL') return 'Normal';
+  if (status === 'INSUFFICIENT_DATA') return 'Insufficient data';
+  return 'Unknown';
+}
+
+export function unitAppearance(state) {
+  if (state === 'ELIGIBLE') return 'success';
+  if (state === 'NEEDS_EVIDENCE') return 'inprogress';
+  return 'default';
+}
+
+function stateLabel(state) {
+  if (state === 'ELIGIBLE') return 'Eligible';
+  if (state === 'EXCLUDED') return 'Excluded';
+  if (state === 'NOT_COVERED') return 'Not covered';
+  if (state === 'NEEDS_EVIDENCE') return 'Needs evidence';
+  return 'Unknown';
+}
+
+export function evidenceAppearance(status) {
+  if (status === 'CONFLICT') return 'removed';
+  if (status === 'CONFIRMED') return 'success';
+  if (status === 'UNCONFIRMED') return 'inprogress';
+  return 'default';
+}
+
+function evidenceStatusLabel(status) {
+  if (status === 'CONFIRMED') return 'Confirmed';
+  if (status === 'UNCONFIRMED') return 'Unconfirmed';
+  if (status === 'MISSING') return 'Missing';
+  if (status === 'CONFLICT') return 'Conflict';
+  return 'Unknown';
+}
+
+function evidenceLabel(key) {
+  return EVIDENCE_LABEL[key] || reasonPhrase(key);
+}
+
+function evidenceValue(row) {
+  if (typeof row.value === 'boolean') return row.value ? 'Yes' : 'No';
+  if (row.value === undefined || row.value === null || row.value === '') return '';
+  const text = String(row.value).trim();
+  if (!text || text === 'undefined' || text === 'null') return '';
+  return text;
+}
+
+function hasConflict(unit) {
+  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.includes('CONFLICT')) return true;
+  return Array.isArray(unit.evidence) && unit.evidence.some((row) => row.status === 'CONFLICT');
 }
 
 function why(unit) {
   if (unit.exclusionLabel) return unit.exclusionLabel;
-  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) return unit.reasonCodes.map(words).join(', ');
+  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) {
+    const lines = unit.reasonCodes.map(reasonPhrase).filter(Boolean);
+    if (lines.length > 0) return lines.join('. ');
+  }
   if (Array.isArray(unit.missingKeys) && unit.missingKeys.length > 0) {
-    return `Missing ${unit.missingKeys.map(words).join(', ').toLowerCase()}`;
+    const labels = unit.missingKeys.map((key) => evidenceLabel(key)).filter(Boolean);
+    if (labels.length > 0) return `Missing ${labels.join(', ').toLowerCase()}`;
   }
   return '';
 }
 
-function evidenceLine(row) {
-  const shown = typeof row.value === 'boolean' ? (row.value ? 'yes' : 'no') : row.value;
-  const value = shown === undefined || shown === null || shown === '' ? '' : ` ${shown}`;
-  const source = row.source ? ` · ${words(row.source)}` : '';
-  return `${words(row.key)}: ${words(row.status).toLowerCase()}${value}${source}`;
-}
-
 function unitSummary(counts) {
   const parts = [
-    `${counts.eligible} eligible`,
-    `${counts.excluded} excluded`,
-    `${counts.needsEvidence} needs evidence`,
+    `${formatCount(counts.eligible)} eligible`,
+    `${formatCount(counts.excluded)} excluded`,
+    `${formatCount(counts.needsEvidence)} needs evidence`,
   ];
-  if (counts.notCovered > 0) parts.push(`${counts.notCovered} not covered`);
-  return `${parts.join(' · ')} — ${counts.units} units · ${counts.requests} requests`;
+  if (counts.notCovered > 0) parts.push(`${formatCount(counts.notCovered)} not covered`);
+  return `${parts.join(' · ')} — ${formatCount(counts.units)} units · ${formatCount(counts.requests)} requests`;
 }
 
 function faultRule(key) {
   if (!key || key === 'ALL') return 'any fault';
-  return key;
+  return String(key).split('+').filter((part) => part && part !== 'undefined' && part !== 'null').join(', ');
 }
 
 function signalLine(signal) {
-  const multiple = times(signal.multiplier);
-  const expected = multiple ? `${multiple} expected` : 'expected count not available';
-  return `${signal.n} units reported ${faultRule(signal.countRuleKey)} · ${signal.shippedUnits} shipped · ${expected}`;
+  const multiple = formatTimes(signal.multiplier);
+  const expected = multiple ? `${multiple} expected` : 'No rate yet';
+  const fault = signal.countRuleKey ? faultRule(signal.countRuleKey) : '';
+  const reported = fault
+    ? `${formatCount(signal.n)} units reported ${fault}`
+    : `${formatCount(signal.n)} units reported`;
+  return `${reported} · ${formatCount(signal.shippedUnits)} shipped · ${expected}`;
 }
 
-function signalLabel(status) {
-  if (status === 'SUSPECTED') return 'Suspected';
-  if (status === 'NORMAL') return 'Normal';
-  if (status === 'INSUFFICIENT_DATA') return 'Not enough data';
-  return words(status) || 'Unknown';
+function lotLine(view) {
+  const signal = view && view.signal;
+  if (!signal || !signal.lotId) return '';
+  return signal.product ? `Lot ${signal.lotId} · ${signal.product}` : `Lot ${signal.lotId}`;
 }
 
-function signalAppearance(status) {
-  if (status === 'SUSPECTED') return 'warning';
-  if (status === 'NORMAL') return 'success';
-  return 'default';
+function evidenceLine(row) {
+  const label = evidenceLabel(row.key);
+  if (!label) return '';
+  const value = evidenceValue(row);
+  const status = evidenceStatusLabel(row.status).toLowerCase();
+  return value ? `${label}: ${value} · ${status}` : `${label} · ${status}`;
+}
+
+function groupUnits(units) {
+  const attention = [];
+  const eligible = [];
+  const excluded = [];
+  for (const unit of units) {
+    if (unit.state === 'NEEDS_EVIDENCE' || hasConflict(unit)) attention.push(unit);
+    else if (unit.state === 'ELIGIBLE' || unit.guidance === 'ACTIVE') eligible.push(unit);
+    else excluded.push(unit);
+  }
+  return [
+    { id: 'attention', title: 'Needs attention', units: attention },
+    { id: 'eligible', title: 'Eligible', units: eligible },
+    { id: 'excluded', title: 'Excluded', units: excluded },
+  ].filter((group) => group.units.length > 0);
 }
 
 function containmentLabel(status) {
@@ -234,13 +387,13 @@ function safetyLabel(status) {
 
 function safetyAppearance(status) {
   if (status === 'NOT_SAFETY') return 'success';
-  if (status === 'POSSIBLE_REPORTABLE') return 'warning';
+  if (status === 'POSSIBLE_REPORTABLE') return 'removed';
   return 'default';
 }
 
 function newReportsLine(count) {
   const n = Number(count) || 0;
-  return n === 1 ? '1 new report since the hold' : `${n} new reports since the hold`;
+  return n === 1 ? '1 new report since the hold' : `${formatCount(n)} new reports since the hold`;
 }
 
 function recordedLine(record, daysAfter) {
@@ -264,13 +417,6 @@ function assumption(pricing) {
   return `${money(pricing.replacementCents)} replacement, including the truck roll and reinstall, minus ${money(pricing.kitCents)} for the kit and the technician visit, is ${money(pricing.perUnitCents)} a unit. These are estimates.`;
 }
 
-function lotSource(view) {
-  const parts = [];
-  if (view.supplier) parts.push(`Supplier ${view.supplier}`);
-  if (view.componentLot) parts.push(`component lot ${view.componentLot}`);
-  return parts.join(' · ');
-}
-
 function confirmKeyOf(unit) {
   if (unit && typeof unit.confirmKey === 'string' && unit.confirmKey) return unit.confirmKey;
   if (unit && Array.isArray(unit.missingKeys) && unit.missingKeys.length > 0) return unit.missingKeys[0];
@@ -281,6 +427,36 @@ function otherEstimates(view) {
   return ESTIMATES
     .filter(([key]) => key !== view.headlineEstimate)
     .map(([, label, field]) => ({ label, cents: view.money[field] }));
+}
+
+function LoadingLine() {
+  return (
+    <Inline space="space.100" alignBlock="center">
+      <Spinner size="small" label="Loading…" />
+      <Text>Loading…</Text>
+    </Inline>
+  );
+}
+
+function Card({ title, children }) {
+  return (
+    <Box xcss={card}>
+      <Stack space="space.100">
+        {title ? <Heading as="h3" size="small">{title}</Heading> : null}
+        {children}
+      </Stack>
+    </Box>
+  );
+}
+
+function Fact({ label, children }) {
+  if (children === undefined || children === null || children === '') return null;
+  return (
+    <Inline space="space.100" alignBlock="center" shouldWrap>
+      <Text color="color.text.subtle">{label}</Text>
+      {typeof children === 'string' || typeof children === 'number' ? <Text>{String(children)}</Text> : children}
+    </Inline>
+  );
 }
 
 const App = () => {
@@ -305,7 +481,10 @@ const App = () => {
   const [safetyPlain, setSafetyPlain] = useState(false);
   const [draftNotes, setDraftNotes] = useState({});
   const [noteToken, setNoteToken] = useState(0);
-  const saving = useRef(false);
+  const [pending, setPending] = useState('');
+  const pendingRef = useRef('');
+
+  const busy = loading || !!pending;
 
   const refresh = async () => {
     setLoading(true);
@@ -322,7 +501,7 @@ const App = () => {
     try {
       setView(await invoke('bsPanel'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     } finally {
       setLoading(false);
     }
@@ -347,6 +526,7 @@ const App = () => {
   }, []);
 
   const openConfirm = (unit) => {
+    if (pendingRef.current) return;
     setKeyName(confirmKeyOf(unit));
     setConfirmed('');
     setSource('AGENT_CONFIRMED');
@@ -357,12 +537,13 @@ const App = () => {
   };
 
   const submit = async () => {
-    if (saving.current || !modal) return;
+    if (pendingRef.current || !modal) return;
     if (!keyName || !source || confirmed === '') {
       setFormError('Choose an evidence item, a value, and a source.');
       return;
     }
-    saving.current = true;
+    pendingRef.current = 'confirm';
+    setPending('confirm');
     try {
       const value = BOOLEAN_KEYS.has(keyName) ? confirmed === 'yes' : confirmed.trim();
       const payload = { key: keyName, value, source, issueId: modal.issueId };
@@ -375,15 +556,17 @@ const App = () => {
       setModal(null);
       await refresh();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setFormError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
   const onApprove = async () => {
-    if (!view || !view.proposal || !view.proposal.proposalId || saving.current) return;
-    saving.current = true;
+    if (!view || !view.proposal || !view.proposal.proposalId || pendingRef.current) return;
+    pendingRef.current = 'approve';
+    setPending('approve');
     setError('');
     try {
       const result = await invoke('bsApprove', { proposalId: view.proposal.proposalId });
@@ -393,15 +576,17 @@ const App = () => {
         setError(reasonText(result.reason));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
   const onContainment = async (status) => {
-    if (!view || !view.containment || saving.current) return;
-    saving.current = true;
+    if (!view || !view.containment || pendingRef.current) return;
+    pendingRef.current = 'hold';
+    setPending('hold');
     setHoldError('');
     setHoldPlain(false);
     const note = noteDirty ? holdNote : (view.containment.note || '');
@@ -413,15 +598,17 @@ const App = () => {
         setHoldError(reasonText(result.reason));
       }
     } catch (err) {
-      setHoldError(err instanceof Error ? err.message : String(err));
+      setHoldError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
   const onSafety = async (status) => {
-    if (saving.current) return;
-    saving.current = true;
+    if (pendingRef.current) return;
+    pendingRef.current = 'safety';
+    setPending('safety');
     setSafetyError('');
     setSafetyPlain(false);
     try {
@@ -432,15 +619,17 @@ const App = () => {
         setSafetyError(reasonText(result.reason));
       }
     } catch (err) {
-      setSafetyError(err instanceof Error ? err.message : String(err));
+      setSafetyError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
   const onOutcome = async (unit, outcome) => {
-    if (saving.current) return;
-    saving.current = true;
+    if (pendingRef.current) return;
+    pendingRef.current = 'outcome';
+    setPending('outcome');
     setError('');
     try {
       const result = await invoke('bsRecordOutcome', { serial: unit.serial, outcome });
@@ -450,27 +639,36 @@ const App = () => {
         setError(reasonText(result.reason));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
   const onDraft = async (unit) => {
-    if (saving.current) return;
-    saving.current = true;
-    setDraftNotes((prev) => ({ ...prev, [unit.serial]: '' }));
+    if (pendingRef.current) return;
+    pendingRef.current = 'draft';
+    setPending('draft');
+    setDraftNotes((prev) => ({ ...prev, [unit.serial]: null }));
     try {
       const result = await invoke('bsDraftEvidence', { serial: unit.serial });
-      const message = result && typeof result.message === 'string' && result.message
-        ? result.message
-        : reasonText(result && (result.reason || result.error));
-      setDraftNotes((prev) => ({ ...prev, [unit.serial]: message }));
+      if (result && result.ok === false) {
+        setDraftNotes((prev) => ({
+          ...prev,
+          [unit.serial]: { error: true, text: reasonText(result.reason || result.error) },
+        }));
+      } else {
+        const message = result && typeof result.message === 'string' && result.message
+          ? result.message
+          : reasonText(result && (result.reason || result.error));
+        setDraftNotes((prev) => ({ ...prev, [unit.serial]: { error: false, text: message } }));
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setDraftNotes((prev) => ({ ...prev, [unit.serial]: message }));
+      setDraftNotes((prev) => ({ ...prev, [unit.serial]: { error: true, text: plainError(err) } }));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
   };
 
@@ -484,13 +682,14 @@ const App = () => {
       });
     } catch (err) {
       setErrorTitle("Couldn't open BatchShield.");
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     }
   };
 
   const onContinue = async () => {
-    if (!view || !view.investigationId || saving.current) return;
-    saving.current = true;
+    if (!view || !view.investigationId || pendingRef.current) return;
+    pendingRef.current = 'continue';
+    setPending('continue');
     setError('');
     try {
       const result = await invoke('bsContinue', { investigationId: view.investigationId });
@@ -500,157 +699,87 @@ const App = () => {
         setError(reasonText(result.reason));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     } finally {
-      saving.current = false;
+      pendingRef.current = '';
+      setPending('');
     }
+  };
+
+  const closeModal = () => {
+    if (pendingRef.current) return;
+    setModal(null);
   };
 
   const booleanKey = BOOLEAN_KEYS.has(keyName);
   const units = view && Array.isArray(view.units) ? view.units : [];
   const checked = view && view.state === 'INVESTIGATION' ? when(view.lastCheckedAt) : '';
+  const title = lotLine(view);
 
   return (
-    <Stack space="space.200">
-      <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Heading as="h2">BatchShield</Heading>
-        {checked ? <Text>{`Last checked ${checked}`}</Text> : null}
-        {view && view.demo ? <Lozenge appearance="information">Demo data</Lozenge> : null}
-      </Inline>
-      <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Button appearance="subtle" isDisabled={loading} onClick={refresh}>Refresh</Button>
-        {rovoOn ? <Button appearance="rovo" onClick={askBatchShield}>Ask BatchShield</Button> : null}
-      </Inline>
-      {loading && !view ? <Text>Checking the lot signal…</Text> : null}
-      {error ? (
-        <SectionMessage appearance="error" title={errorTitle}>
-          <Text>{error}</Text>
-        </SectionMessage>
-      ) : null}
+    <Stack space="space.300">
+      <Stack space="space.100">
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          {title ? <Heading as="h2" size="medium">{title}</Heading> : null}
+          {view && view.demo ? <Lozenge appearance="information">Demo data</Lozenge> : null}
+        </Inline>
+        {checked ? <Fact label="Last checked">{checked}</Fact> : null}
+        <Text>A suspected lot is not a confirmed defect.</Text>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Button appearance="subtle" isDisabled={busy} onClick={refresh} iconBefore="refresh">Refresh</Button>
+          {rovoOn ? <Button appearance="rovo" onClick={askBatchShield}>Ask BatchShield</Button> : null}
+        </Inline>
+        {busy ? <LoadingLine /> : null}
+        {error ? (
+          <SectionMessage appearance="error" title={errorTitle}>
+            <Text>{error}</Text>
+          </SectionMessage>
+        ) : null}
+      </Stack>
 
       {view && view.partial ? (
-        <Stack space="space.200">
-          <SectionMessage appearance="warning" title="Partial view">
-            <Text>{`${view.visibleCount} of ${view.totalCount} tickets are visible. Approval stays off until you can see every ticket in the lot.`}</Text>
-          </SectionMessage>
-          {lotSource(view) ? <Text>{lotSource(view)}</Text> : null}
-          {view.containment ? (
-            <ContainmentSection containment={view.containment} canEdit={false} partial />
-          ) : null}
-          {units.length > 0 ? (
-            <UnitTable units={units} />
-          ) : (
-            <Text>No visible units yet. Units appear here when you can open their requests.</Text>
-          )}
-        </Stack>
+        <PartialView
+          view={view}
+          units={units}
+          noteToken={noteToken}
+          busy={busy}
+        />
       ) : null}
 
       {view && view.state === 'NO_SIGNAL' ? (
-        <Stack space="space.200">
-          <Stack space="space.100">
-            <Heading as="h3">Signal</Heading>
-            <Text>No suspected lot signal yet. BatchShield checks again when a request is added or on the hourly run.</Text>
-            {view.signal ? (
-              <Text>{`${view.signal.n} reported · ${view.signal.shippedUnits} shipped · ${times(view.signal.multiplier) || 'no rate yet'} · threshold 3 units and 3×`}</Text>
-            ) : null}
-          </Stack>
-          <Stack space="space.100">
-            <Heading as="h3">Units</Heading>
-            {view.unit ? (
-              <UnitTable units={[view.unit]} onDraft={onDraft} draftNotes={draftNotes} />
-            ) : (
-              <Text>No identified units yet. Add a serial on the request and BatchShield will match it to a lot.</Text>
-            )}
-          </Stack>
-        </Stack>
+        <NoSignal view={view} busy={busy} onDraft={onDraft} draftNotes={draftNotes} />
       ) : null}
 
       {view && view.state === 'INVESTIGATION' ? (
-        <Stack space="space.200">
-          <Stack space="space.100">
-            <IssueRef label="Investigation" issueKey={view.investigationKey} />
-            <IssueRef label="Safety assessment" issueKey={view.safetyReviewKey} />
-            <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Text>{view.policyTitle ? `Policy ${view.policyTitle}${view.policyRevision ? ` ${view.policyRevision}` : ''}` : 'No policy is loaded for this lot.'}</Text>
-              {view.reviewDueAt && day(view.reviewDueAt) ? <Text>{`Review due ${day(view.reviewDueAt)}`}</Text> : null}
-            </Inline>
-            {view.policyOverdue ? (
-              <SectionMessage appearance="warning" title="Policy review overdue">
-                <Text>Eligible units now need a policy review.</Text>
-              </SectionMessage>
-            ) : null}
-            {lotSource(view) ? <Text>{lotSource(view)}</Text> : null}
-          </Stack>
-
-          <ContainmentSection
-            containment={view.containment}
-            canEdit={view.containment && view.containment.canSet === true}
-            noteKey={`${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${noteToken}`}
-            onNote={(value) => {
-              setNoteDirty(true);
-              setHoldNote(value);
-            }}
-            onSet={onContainment}
-            error={holdError}
-            plainError={holdPlain}
-          />
-
-          {view.safety ? (
-            <SafetySection
-              safety={view.safety}
-              onSet={onSafety}
-              error={safetyError}
-              plainError={safetyPlain}
-            />
-          ) : null}
-
-          <Stack space="space.100">
-            <Heading as="h3">Signal</Heading>
-            <Inline space="space.100" alignBlock="center" shouldWrap>
-              <Lozenge appearance={signalAppearance(view.signal.status)}>{signalLabel(view.signal.status)}</Lozenge>
-              <Text>{signalLine(view.signal)}</Text>
-            </Inline>
-            {view.signal.firstReportAt ? <Text>{`First report ${when(view.signal.firstReportAt)}`}</Text> : null}
-            {view.signal.thresholdCrossedAt ? <Text>{`Threshold crossed ${when(view.signal.thresholdCrossedAt)}`}</Text> : null}
-            <Text>{`All ${view.signal.n} units remain in the safety scope.`}</Text>
-            {view.siblings.map((item) => (
-              <Text key={item.lotId}>{`Lot ${item.lotId}: ${item.n} of ${item.shipped} · ${times(item.multiplier) || 'no rate'} · ${signalLabel(item.status)}`}</Text>
-            ))}
-            <Text>Suspected signal, not a confirmed defect.</Text>
-          </Stack>
-
-          <Stack space="space.100">
-            <Heading as="h3">Units</Heading>
-            <Text>{unitSummary(view.counts)}</Text>
-            {units.length > 0 ? (
-              <UnitTable
-                units={units}
-                onConfirm={openConfirm}
-                onDraft={onDraft}
-                onOutcome={onOutcome}
-                draftNotes={draftNotes}
-              />
-            ) : (
-              <Text>No identified units yet. Requests without a serial stay out of the count until the serial is added.</Text>
-            )}
-            {view.unresolvedCount > 0 ? (
-              <Text>{`${view.unresolvedCount} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} a serial before ${view.unresolvedCount === 1 ? 'it counts' : 'they count'}: ${(view.unresolvedKeys || []).join(', ')}.`}</Text>
-            ) : null}
-          </Stack>
-
-          <PlanSection
-            view={view}
-            showDetails={showDetails}
-            onToggleDetails={() => setShowDetails((open) => !open)}
-            onApprove={onApprove}
-            onContinue={onContinue}
-          />
-        </Stack>
+        <Investigation
+          view={view}
+          units={units}
+          busy={busy}
+          noteToken={noteToken}
+          showDetails={showDetails}
+          holdError={holdError}
+          holdPlain={holdPlain}
+          safetyError={safetyError}
+          safetyPlain={safetyPlain}
+          draftNotes={draftNotes}
+          onToggleDetails={() => setShowDetails((open) => !open)}
+          onNote={(value) => {
+            setNoteDirty(true);
+            setHoldNote(value);
+          }}
+          onContainment={onContainment}
+          onSafety={onSafety}
+          onApprove={onApprove}
+          onContinue={onContinue}
+          onConfirm={openConfirm}
+          onDraft={onDraft}
+          onOutcome={onOutcome}
+        />
       ) : null}
 
       <ModalTransition>
         {modal ? (
-          <Modal onClose={() => setModal(null)} title={`Confirm evidence for ${modal.serial}`}>
+          <Modal onClose={closeModal} title={`Confirm evidence for ${modal.serial}`}>
             <Form onSubmit={submit}>
               <ModalBody>
                 <Stack space="space.100">
@@ -659,6 +788,7 @@ const App = () => {
                     id="bs-evidence-key"
                     options={KEY_OPTIONS}
                     value={optionOf(KEY_OPTIONS, keyName)}
+                    isDisabled={pending === 'confirm'}
                     onChange={(next) => {
                       setKeyName(readValue(next));
                       setConfirmed('');
@@ -670,7 +800,10 @@ const App = () => {
                     <Select
                       id="bs-evidence-value"
                       options={YES_NO}
+                      placeholder="Choose yes or no"
                       value={optionOf(YES_NO, confirmed)}
+                      isDisabled={pending === 'confirm'}
+                      isInvalid={!!formError}
                       onChange={(next) => {
                         setConfirmed(readValue(next));
                         setFormError('');
@@ -680,6 +813,9 @@ const App = () => {
                     <Textfield
                       id="bs-evidence-value"
                       key={`${formToken}-${keyName}`}
+                      placeholder="Enter the confirmed value"
+                      isDisabled={pending === 'confirm'}
+                      isInvalid={!!formError}
                       onChange={(event) => {
                         setConfirmed(readValue(event));
                         setFormError('');
@@ -691,19 +827,23 @@ const App = () => {
                     id="bs-evidence-source"
                     options={SOURCE_OPTIONS}
                     value={optionOf(SOURCE_OPTIONS, source)}
+                    isDisabled={pending === 'confirm'}
                     onChange={(next) => setSource(readValue(next))}
                   />
                   <Label labelFor="bs-evidence-ref">Source reference</Label>
                   <Textfield
                     id="bs-evidence-ref"
                     key={`ref-${formToken}`}
+                    placeholder="Optional note you can find later"
+                    isDisabled={pending === 'confirm'}
                     onChange={(event) => setSourceRef(readValue(event))}
                   />
                   {formError ? <ErrorMessage>{formError}</ErrorMessage> : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>
-                <Button appearance="primary" onClick={submit}>Save confirmation</Button>
+                <Button appearance="subtle" isDisabled={pending === 'confirm'} onClick={closeModal}>Cancel</Button>
+                <Button appearance="primary" isDisabled={pending === 'confirm'} onClick={submit}>Save confirmation</Button>
               </ModalFooter>
             </Form>
           </Modal>
@@ -713,17 +853,204 @@ const App = () => {
   );
 };
 
-function IssueRef({ label, issueKey }) {
-  if (!issueKey) return <Text>{`${label} not opened yet.`}</Text>;
-  if (issueKey === 'restricted') return <Text>{`${label} restricted`}</Text>;
-  return <Link href={`/browse/${issueKey}`}>{`${label} ${issueKey}`}</Link>;
+function IssueLink({ issueKey }) {
+  if (!issueKey) return <Text>Not opened yet</Text>;
+  if (issueKey === 'restricted') return <Text>Restricted</Text>;
+  return <Link href={`/browse/${issueKey}`}>{`Open ${issueKey}`}</Link>;
 }
 
-function ContainmentSection({ containment, canEdit, partial, noteKey, onNote, onSet, error, plainError }) {
+function PartialView({ view, units, noteToken, busy }) {
+  return (
+    <Stack space="space.300">
+      <SectionMessage appearance="warning" title="Partial view">
+        <Text>{`${formatCount(view.visibleCount)} of ${formatCount(view.totalCount)} tickets are visible. Approval stays off until you can see every ticket in the lot.`}</Text>
+      </SectionMessage>
+      <Card title="Units">
+        {units.length > 0 ? (
+          <UnitList units={units} busy={busy} />
+        ) : (
+          <Text>No visible units yet. Units appear here when you can open their requests.</Text>
+        )}
+      </Card>
+      {view.containment ? (
+        <ContainmentSection
+          containment={view.containment}
+          canEdit={false}
+          partial
+          noteKey={`${view.containment.setAt || 'none'}-${noteToken}`}
+          busy={busy}
+        />
+      ) : null}
+      <Card title="Supplier and policy">
+        {view.supplier ? <Fact label="Supplier">{view.supplier}</Fact> : null}
+        {view.componentLot ? <Fact label="Component lot">{view.componentLot}</Fact> : null}
+        {!view.supplier && !view.componentLot ? <Text>Supplier and component lot stay hidden in a partial view.</Text> : null}
+      </Card>
+    </Stack>
+  );
+}
+
+function NoSignal({ view, busy, onDraft, draftNotes }) {
+  const signal = view.signal;
+  return (
+    <Stack space="space.300">
+      <Card title="Signal">
+        <Text>No suspected lot signal yet. BatchShield checks again when a request is added or on the hourly run.</Text>
+        {signal ? <Fact label="Lot">{signal.lotId}</Fact> : null}
+        {signal ? (
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Lozenge appearance={signalAppearance(signal.status)}>{signalLabel(signal.status)}</Lozenge>
+            <Text>{signalLine(signal)}</Text>
+          </Inline>
+        ) : (
+          <Text>No lot is matched to this request yet. Add a serial and refresh.</Text>
+        )}
+        {signal ? (
+          <Text>{`The threshold is ${formatCount(signal.thresholdUnits)} units and ${formatTimes(signal.thresholdMultiplier) || '3.0×'} the expected count.`}</Text>
+        ) : null}
+      </Card>
+      <Card title="Units">
+        {view.unit ? (
+          <UnitList units={[view.unit]} busy={busy} onDraft={onDraft} draftNotes={draftNotes} />
+        ) : (
+          <Text>No identified units yet. Add a serial on the request and refresh. BatchShield matches it to a lot on the next check.</Text>
+        )}
+      </Card>
+    </Stack>
+  );
+}
+
+function Investigation({
+  view,
+  units,
+  busy,
+  noteToken,
+  showDetails,
+  holdError,
+  holdPlain,
+  safetyError,
+  safetyPlain,
+  draftNotes,
+  onToggleDetails,
+  onNote,
+  onContainment,
+  onSafety,
+  onApprove,
+  onContinue,
+  onConfirm,
+  onDraft,
+  onOutcome,
+}) {
+  const review = day(view.reviewDueAt);
+  return (
+    <Stack space="space.300">
+      <Card title="Signal">
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Lozenge appearance={signalAppearance(view.signal.status)}>{signalLabel(view.signal.status)}</Lozenge>
+          <Text>{signalLine(view.signal)}</Text>
+        </Inline>
+        {when(view.signal.firstReportAt) ? <Fact label="First report">{when(view.signal.firstReportAt)}</Fact> : null}
+        {when(view.signal.thresholdCrossedAt) ? <Fact label="Threshold crossed">{when(view.signal.thresholdCrossedAt)}</Fact> : null}
+        <Text>{`All ${formatCount(view.signal.n)} units remain in the safety scope.`}</Text>
+        {(view.siblings || []).map((item) => (
+          <Text key={item.lotId}>
+            {`Lot ${item.lotId}: ${formatCount(item.n)} of ${formatCount(item.shipped)} · ${formatTimes(item.multiplier) || 'No rate yet'} · ${signalLabel(item.status)}`}
+          </Text>
+        ))}
+        <Text>Suspected signal, not a confirmed defect.</Text>
+      </Card>
+
+      <PlanSection
+        view={view}
+        busy={busy}
+        showDetails={showDetails}
+        onToggleDetails={onToggleDetails}
+        onApprove={onApprove}
+        onContinue={onContinue}
+      />
+
+      <Card title="Units">
+        <Text>{unitSummary(view.counts)}</Text>
+        {units.length > 0 ? (
+          <UnitList
+            units={units}
+            busy={busy}
+            onConfirm={onConfirm}
+            onDraft={onDraft}
+            onOutcome={onOutcome}
+            draftNotes={draftNotes}
+          />
+        ) : (
+          <Text>No identified units yet. Requests without a serial stay out of the count until the serial is added.</Text>
+        )}
+        {view.unresolvedCount > 0 ? (
+          <Text>
+            {`${formatCount(view.unresolvedCount)} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} a serial before ${view.unresolvedCount === 1 ? 'it counts' : 'they count'}: ${(view.unresolvedKeys || []).filter(Boolean).join(', ')}.`}
+          </Text>
+        ) : null}
+      </Card>
+
+      <ContainmentSection
+        key={`hold-${noteToken}-${view.containment ? view.containment.status : 'none'}`}
+        containment={view.containment}
+        canEdit={view.containment && view.containment.canSet === true}
+        noteKey={`${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${noteToken}`}
+        busy={busy}
+        onNote={onNote}
+        onSet={onContainment}
+        error={holdError}
+        plainError={holdPlain}
+      />
+
+      {view.safety ? (
+        <SafetySection
+          key={`safety-${noteToken}-${view.safety.status}`}
+          safety={view.safety}
+          safetyKey={view.safetyReviewKey}
+          busy={busy}
+          onSet={onSafety}
+          error={safetyError}
+          plainError={safetyPlain}
+        />
+      ) : null}
+
+      <Card title="Supplier and policy">
+        <Fact label="Investigation"><IssueLink issueKey={view.investigationKey} /></Fact>
+        <Fact label="Policy">
+          {view.policyTitle
+            ? `${view.policyTitle}${view.policyRevision ? `, revision ${view.policyRevision}` : ''}`
+            : 'No policy is loaded for this lot.'}
+        </Fact>
+        {review ? <Fact label="Review due">{review}</Fact> : null}
+        {view.supplier ? <Fact label="Supplier">{view.supplier}</Fact> : null}
+        {view.componentLot ? <Fact label="Component lot">{view.componentLot}</Fact> : null}
+        {view.policyOverdue ? (
+          <SectionMessage appearance="warning" title="Policy review overdue">
+            <Text>Eligible units now need a policy review. Update the policy, then refresh.</Text>
+          </SectionMessage>
+        ) : null}
+      </Card>
+    </Stack>
+  );
+}
+
+function fieldError(error, plainErrorFlag) {
+  if (!error) return null;
+  if (plainErrorFlag) {
+    return (
+      <SectionMessage appearance="warning" title="Not allowed">
+        <Text>{error}</Text>
+      </SectionMessage>
+    );
+  }
+  return <ErrorMessage>{error}</ErrorMessage>;
+}
+
+function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNote, onSet, error, plainError: plain }) {
+  const [status, setStatus] = useState(containment ? containment.status : 'NONE');
   if (!containment) return null;
   return (
-    <Stack space="space.100">
-      <Heading as="h3">Containment</Heading>
+    <Card title="Containment">
       <Lozenge appearance={containmentAppearance(containment.status)}>{containmentLabel(containment.status)}</Lozenge>
       {containment.status === 'NONE' ? (
         <Text>No hold is set. Later requests from this lot stay on the normal route until someone sets a hold.</Text>
@@ -733,20 +1060,24 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, onNote, on
       {holdActive(containment) ? <Text>{newReportsLine(containment.newReports)}</Text> : null}
       {canEdit ? (
         <Stack space="space.100">
+          <Label labelFor="bs-hold-status">Hold</Label>
+          <Select
+            id="bs-hold-status"
+            options={HOLD_OPTIONS}
+            value={optionOf(HOLD_OPTIONS, status)}
+            isDisabled={busy}
+            onChange={(next) => setStatus(readValue(next))}
+          />
           <Label labelFor="bs-hold-note">Note</Label>
           <Textfield
             id="bs-hold-note"
             key={`note-${noteKey || 'none'}`}
             defaultValue={containment.note || ''}
+            isDisabled={busy}
             onChange={(event) => onNote(readValue(event))}
           />
-          {error ? (plainError ? <Text>{error}</Text> : <ErrorMessage>{error}</ErrorMessage>) : null}
-          <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Button isSelected={containment.status === 'NONE'} onClick={() => onSet('NONE')}>No hold</Button>
-            <Button isSelected={containment.status === 'QUARANTINE'} onClick={() => onSet('QUARANTINE')}>Quarantine</Button>
-            <Button isSelected={containment.status === 'INSPECT_BEFORE_USE'} onClick={() => onSet('INSPECT_BEFORE_USE')}>Inspect before use</Button>
-            <Button isSelected={containment.status === 'CONTAINED'} onClick={() => onSet('CONTAINED')}>Contained</Button>
-          </Inline>
+          {fieldError(error, plain)}
+          <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save hold</Button>
         </Stack>
       ) : (
         <Text>
@@ -755,14 +1086,15 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, onNote, on
             : 'Only the approver, the investigation owner, or the safety reviewer can change the hold.'}
         </Text>
       )}
-    </Stack>
+    </Card>
   );
 }
 
-function SafetySection({ safety, onSet, error, plainError }) {
+function SafetySection({ safety, safetyKey, busy, onSet, error, plainError: plain }) {
+  const [status, setStatus] = useState(safety.status);
   return (
-    <Stack space="space.100">
-      <Heading as="h3">Safety assessment</Heading>
+    <Card title="Safety assessment">
+      {safetyKey ? <Fact label="Safety assessment"><IssueLink issueKey={safetyKey} /></Fact> : null}
       <Lozenge appearance={safetyAppearance(safety.status)}>{safetyLabel(safety.status)}</Lozenge>
       <Text>Suspected signal, not a confirmed defect. This is not a filing.</Text>
       {safety.status === 'NOT_ASSESSED' && !safety.setAt ? (
@@ -770,141 +1102,198 @@ function SafetySection({ safety, onSet, error, plainError }) {
       ) : null}
       {safety.setAt ? <Text>{recordedLine(safety, safety.daysAfterFirstReport)}</Text> : null}
       {safety.canSet ? (
-        <Inline space="space.100" alignBlock="center" shouldWrap>
-          <Button isSelected={safety.status === 'NOT_ASSESSED'} onClick={() => onSet('NOT_ASSESSED')}>Not assessed</Button>
-          <Button isSelected={safety.status === 'NOT_SAFETY'} onClick={() => onSet('NOT_SAFETY')}>Not a safety issue</Button>
-          <Button isSelected={safety.status === 'POSSIBLE_REPORTABLE'} onClick={() => onSet('POSSIBLE_REPORTABLE')}>Possible reportable hazard</Button>
-        </Inline>
+        <Stack space="space.100">
+          <Label labelFor="bs-safety-status">Decision</Label>
+          <Select
+            id="bs-safety-status"
+            options={SAFETY_OPTIONS}
+            value={optionOf(SAFETY_OPTIONS, status)}
+            isDisabled={busy}
+            onChange={(next) => setStatus(readValue(next))}
+          />
+          {fieldError(error, plain)}
+          <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save decision</Button>
+        </Stack>
       ) : (
         <Text>Only the safety reviewer can record this decision.</Text>
       )}
-      {error ? (plainError ? <Text>{error}</Text> : <ErrorMessage>{error}</ErrorMessage>) : null}
-    </Stack>
+      {!safety.canSet ? fieldError(error, plain) : null}
+    </Card>
   );
 }
 
-function PlanSection({ view, showDetails, onToggleDetails, onApprove, onContinue }) {
+function PlanSection({ view, busy, showDetails, onToggleDetails, onApprove, onContinue }) {
   const actions = view.plan && Array.isArray(view.plan.remedy) ? view.plan.remedy : [];
   const primaryIsApprove = view.canApprove === true;
+  const added = view.changes && Array.isArray(view.changes.added) ? view.changes.added.map(cleanLine).filter(Boolean) : [];
+  const removed = view.changes && Array.isArray(view.changes.removed) ? view.changes.removed.map(cleanLine).filter(Boolean) : [];
   return (
-    <Stack space="space.100">
-      <Heading as="h3">Repair-routing plan</Heading>
+    <Card title="Repair-routing plan">
       {view.changes ? (
         <Stack space="space.100">
-          <Heading as="h4">Changed since the last plan</Heading>
-          {view.changes.added.map((line, index) => (
-            <Text key={`added-${index}`}>{`Added: ${line}`}</Text>
+          <Heading as="h4" size="xsmall">Changed since the last plan</Heading>
+          {added.map((line) => (
+            <Text key={`added-${line}`}>{`Added: ${line}`}</Text>
           ))}
-          {view.changes.removed.map((line, index) => (
-            <Text key={`removed-${index}`}>{`Removed: ${line}`}</Text>
+          {removed.map((line) => (
+            <Text key={`removed-${line}`}>{`Removed: ${line}`}</Text>
           ))}
-          <Text>{`Estimate change ${money(view.changes.estimateDeltaCents)}`}</Text>
+          <Fact label="Estimate change">{money(view.changes.estimateDeltaCents)}</Fact>
         </Stack>
       ) : null}
       {view.busy ? <Text>This investigation is busy. Refresh in a moment.</Text> : null}
       <Text>{view.headline}</Text>
-      <Button appearance="subtle" onClick={onToggleDetails}>{showDetails ? 'Hide details' : 'Details'}</Button>
+      <Button appearance="subtle" isDisabled={busy} onClick={onToggleDetails}>{showDetails ? 'Hide details' : 'Details'}</Button>
       {showDetails ? (
         <Stack space="space.100">
           {otherEstimates(view).map((row) => (
-            <Text key={row.label}>{`${row.label} ${money(row.cents)}`}</Text>
+            <Fact key={row.label} label={row.label}>{money(row.cents)}</Fact>
           ))}
           {assumption(view.pricing) ? <Text>{assumption(view.pricing)}</Text> : null}
         </Stack>
       ) : null}
       {view.reconcile > 0 ? (
-        <Text>{`${view.reconcile} ${view.reconcile === 1 ? 'action needs' : 'actions need'} a check. Continue looks in Jira before writing anything.`}</Text>
+        <Text>{`${formatCount(view.reconcile)} ${view.reconcile === 1 ? 'action needs' : 'actions need'} a check. Continue looks in Jira before writing anything.`}</Text>
       ) : null}
-      {view.underReview.map((unit) => (
-        <SectionMessage key={unit.unitId} appearance="warning" title={`Guidance under review for ${unit.serial}`}>
-          <Text>{Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0 ? unit.reasonCodes.map(words).join(', ') : 'The evidence no longer matches the approved route.'}</Text>
+      {(view.underReview || []).map((unit) => (
+        <SectionMessage key={unit.serial || unit.unitId} appearance="warning" title={`Guidance under review for ${unit.serial}`}>
+          <Text>
+            {Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0
+              ? unit.reasonCodes.map(reasonPhrase).filter(Boolean).join('. ')
+              : 'The evidence no longer matches the approved route.'}
+          </Text>
         </SectionMessage>
       ))}
       {actions.length > 0 ? actions.map((action) => (
         <Text key={action.actionId}>{action.sentence}</Text>
       )) : (
-        <Text>No routing actions are ready. When a unit is eligible, the note to approve shows up here.</Text>
+        <Text>
+          {String(view.headline || '').includes('No routing actions are ready')
+            ? 'When a unit is eligible, the note to approve shows up here.'
+            : 'No routing actions are ready. When a unit is eligible, the note to approve shows up here.'}
+        </Text>
       )}
       {view.canApprove ? (
-        <Button appearance="primary" onClick={onApprove}>{`Approve ${actions.length} ${actions.length === 1 ? 'action' : 'actions'}`}</Button>
+        <Button appearance="primary" isDisabled={busy || view.busy} onClick={onApprove}>
+          {`Approve ${formatCount(actions.length)} ${actions.length === 1 ? 'action' : 'actions'}`}
+        </Button>
       ) : null}
       {view.canContinue ? (
-        <Button appearance={primaryIsApprove ? 'default' : 'primary'} onClick={onContinue}>Continue</Button>
+        <Button appearance={primaryIsApprove ? 'default' : 'primary'} isDisabled={busy || view.busy} onClick={onContinue}>Continue</Button>
       ) : null}
       {!view.canApprove && !view.canContinue && actions.length > 0 ? (
         <Text>Only the policy approver can approve this plan.</Text>
       ) : null}
-    </Stack>
+    </Card>
   );
 }
 
-function UnitTable({ units, onConfirm, onDraft, onOutcome, draftNotes }) {
+function UnitList({ units, busy, onConfirm, onDraft, onOutcome, draftNotes }) {
+  const [open, setOpen] = useState({});
   const notes = draftNotes || {};
-  const head = [
-    { key: 'serial', content: 'Serial' },
-    { key: 'state', content: 'State' },
-    { key: 'why', content: 'Why' },
-    { key: 'guidance', content: 'Guidance' },
-    { key: 'confirm', content: 'Evidence' },
-  ];
-  if (onOutcome) head.push({ key: 'outcome', content: 'Outcome' });
+  const groups = groupUnits(units);
   return (
-    <DynamicTable
-      label="Units"
-      head={{ cells: head }}
-      rows={units.map((unit) => {
-        const cells = [
-          {
-            key: 'serial',
-            content: (
-              <Stack space="space.100">
-                <Text>{unit.serial}</Text>
-                {Array.isArray(unit.evidence) ? unit.evidence.map((row) => (
-                  <Text key={row.key}>{evidenceLine(row)}</Text>
-                )) : null}
-              </Stack>
-            ),
-          },
-          { key: 'state', content: <Lozenge appearance={appearance(unit.state)}>{words(unit.state) || 'Unknown'}</Lozenge> },
-          { key: 'why', content: why(unit) || '—' },
-          {
-            key: 'guidance',
-            content: guidanceText(unit.guidance)
-              ? <Lozenge appearance={guidanceAppearance(unit.guidance)}>{guidanceText(unit.guidance)}</Lozenge>
-              : '—',
-          },
-          {
-            key: 'confirm',
-            content: (
-              <Stack space="space.100">
-                {onConfirm ? <Button onClick={() => onConfirm(unit)}>Confirm evidence</Button> : null}
-                {onDraft && unit.state === 'NEEDS_EVIDENCE' ? (
-                  <Button onClick={() => onDraft(unit)}>Draft evidence request</Button>
-                ) : null}
-                {notes[unit.serial] ? <Text>{notes[unit.serial]}</Text> : null}
-                {!onConfirm && !(onDraft && unit.state === 'NEEDS_EVIDENCE') ? <Text>—</Text> : null}
-              </Stack>
-            ),
-          },
-        ];
-        if (onOutcome) cells.push({ key: 'outcome', content: <OutcomeCell unit={unit} onOutcome={onOutcome} /> });
-        return { key: unit.serial, cells };
+    <Stack space="space.200">
+      {groups.map((group) => {
+        const expanded = open[group.id] === true;
+        const shown = expanded ? group.units : group.units.slice(0, GROUP_LIMIT);
+        return (
+          <Stack key={group.id} space="space.100">
+            <Heading as="h4" size="xsmall">{`${group.title} · ${formatCount(group.units.length)}`}</Heading>
+            {shown.map((unit) => (
+              <UnitCard
+                key={`${unit.serial || unit.unitId}-${unit.outcome || ''}`}
+                unit={unit}
+                busy={busy}
+                note={notes[unit.serial]}
+                onConfirm={onConfirm}
+                onDraft={onDraft}
+                onOutcome={onOutcome}
+              />
+            ))}
+            {group.units.length > GROUP_LIMIT ? (
+              <Button
+                appearance="subtle"
+                isDisabled={busy}
+                onClick={() => setOpen((current) => ({ ...current, [group.id]: !expanded }))}
+              >
+                {expanded ? 'Show the first 8' : `Show all ${formatCount(group.units.length)}`}
+              </Button>
+            ) : null}
+          </Stack>
+        );
       })}
-    />
+    </Stack>
   );
 }
 
-function OutcomeCell({ unit, onOutcome }) {
-  const label = unit.outcome ? `Outcome: ${outcomeText(unit.outcome)}` : '';
-  if (!unit.canRecordOutcome) return label ? <Text>{label}</Text> : <Text>—</Text>;
+function UnitCard({ unit, busy, note, onConfirm, onDraft, onOutcome }) {
+  const reason = why(unit);
+  const evidence = Array.isArray(unit.evidence) ? unit.evidence : [];
+  const showDraft = onDraft && unit.state === 'NEEDS_EVIDENCE';
+  const requests = Array.isArray(unit.ticketKeys) ? unit.ticketKeys.filter(Boolean) : [];
+  const showOutcome = onOutcome && (unit.canRecordOutcome || unit.outcome);
+  const showActions = onConfirm || showDraft || showOutcome;
   return (
-    <Stack space="space.100">
-      {label ? <Text>{label}</Text> : <Text>Record what happened after the visit.</Text>}
-      <Button onClick={() => onOutcome(unit, 'REPAIRED_WITH_KIT')}>Repaired with kit</Button>
-      <Button onClick={() => onOutcome(unit, 'REPLACEMENT_REQUIRED')}>Replacement required</Button>
-      <Button onClick={() => onOutcome(unit, 'NO_TROUBLE_FOUND')}>No trouble found</Button>
-      <Button onClick={() => onOutcome(unit, 'UNRESOLVED')}>Unresolved</Button>
-    </Stack>
+    <Box xcss={rowCard}>
+      <Stack space="space.100">
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Text weight="medium">{unit.serial}</Text>
+          <Lozenge appearance={unitAppearance(unit.state)}>{stateLabel(unit.state)}</Lozenge>
+          {hasConflict(unit) ? <Lozenge appearance="removed">Conflict</Lozenge> : null}
+          {guidanceText(unit.guidance) ? (
+            <Lozenge appearance={guidanceAppearance(unit.guidance)}>{guidanceText(unit.guidance)}</Lozenge>
+          ) : null}
+          {reason ? <Text>{reason}</Text> : null}
+        </Inline>
+        {requests.length > 0 ? (
+          <Text size="small" color="color.text.subtle">{`Requests ${requests.join(', ')}`}</Text>
+        ) : null}
+        {evidence.map((row) => {
+          const line = evidenceLine(row);
+          if (!line) return null;
+          return <Text key={row.key || line}>{line}</Text>;
+        })}
+        {showActions ? (
+          <Inline space="space.100" alignBlock="end" shouldWrap>
+            {onConfirm ? (
+              <Button isDisabled={busy} onClick={() => onConfirm(unit)}>Confirm evidence</Button>
+            ) : null}
+            {showDraft ? (
+              <Button appearance="subtle" isDisabled={busy} onClick={() => onDraft(unit)}>Draft evidence request</Button>
+            ) : null}
+            {showOutcome ? <OutcomeFields unit={unit} busy={busy} onOutcome={onOutcome} /> : null}
+          </Inline>
+        ) : null}
+        {note && note.error ? <ErrorMessage>{note.text}</ErrorMessage> : null}
+        {note && !note.error && note.text ? <Text>{note.text}</Text> : null}
+      </Stack>
+    </Box>
+  );
+}
+
+function OutcomeFields({ unit, busy, onOutcome }) {
+  const [outcome, setOutcome] = useState(unit.outcome || '');
+  const recorded = unit.outcome && outcomeText(unit.outcome) ? `Outcome: ${outcomeText(unit.outcome)}` : '';
+  const serial = unit.serial || 'this unit';
+  const fieldId = `bs-outcome-${String(serial).replace(/[^A-Za-z0-9_-]/g, '')}`;
+  if (!unit.canRecordOutcome) return recorded ? <Text>{recorded}</Text> : null;
+  return (
+    <>
+      {recorded ? <Text>{recorded}</Text> : null}
+      <Label labelFor={fieldId}>Record outcome</Label>
+      <Select
+        id={fieldId}
+        options={OUTCOME_OPTIONS}
+        placeholder="Choose an outcome"
+        value={optionOf(OUTCOME_OPTIONS, outcome)}
+        isDisabled={busy}
+        onChange={(next) => setOutcome(readValue(next))}
+      />
+      <Button appearance="subtle" isDisabled={busy || !outcome} onClick={() => onOutcome(unit, outcome)}>
+        {`Save outcome for ${serial}`}
+      </Button>
+    </>
   );
 }
 

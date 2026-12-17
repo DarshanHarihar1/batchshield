@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { draftEvidenceRequest, type EvidenceWording } from '../src/application/agent';
 import { setContainment, setSafetyDecision } from '../src/application/containment';
@@ -246,5 +247,98 @@ describe('investigation panel view', () => {
     expect(partial.containment?.setByLabel).toBe('investigation owner');
     expect(partial.containment && 'canSet' in partial.containment).toBe(false);
     expect(JSON.stringify(partial.containment)).not.toContain('acct-owner');
+  });
+});
+
+describe('screen polish', () => {
+  const panel = readFileSync(new URL('../src/frontend/panel.jsx', import.meta.url), 'utf8');
+  const setup = readFileSync(new URL('../src/frontend/setup.jsx', import.meta.url), 'utf8');
+  const lots = readFileSync(new URL('../src/frontend/lots.jsx', import.meta.url), 'utf8');
+
+  function sliceBetween(source: string, start: string, end: string) {
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from + start.length);
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(to).toBeGreaterThan(from);
+    return source.slice(from, to);
+  }
+
+  it('uses the same lozenge mapping on the panel and the lots page', () => {
+    for (const source of [panel, lots]) {
+      const signal = sliceBetween(source, 'function signalAppearance', 'function signalLabel');
+      expect(signal).toContain("if (status === 'SUSPECTED') return 'moved'");
+      expect(signal).toContain("if (status === 'NORMAL') return 'success'");
+      expect(signal).toContain("return 'default'");
+      expect(signal).not.toContain('removed');
+      expect(source).toContain("if (status === 'INSUFFICIENT_DATA') return 'Insufficient data'");
+    }
+    const units = sliceBetween(panel, 'function unitAppearance', 'function stateLabel');
+    expect(units).toContain("if (state === 'ELIGIBLE') return 'success'");
+    expect(units).toContain("if (state === 'NEEDS_EVIDENCE') return 'inprogress'");
+    expect(units).toContain("return 'default'");
+    expect(units).not.toContain("'removed'");
+    expect(units).not.toContain("'moved'");
+    const evidence = sliceBetween(panel, 'function evidenceAppearance', 'function evidenceStatusLabel');
+    expect(evidence).toContain("if (status === 'CONFLICT') return 'removed'");
+    expect(evidence).toContain("if (status === 'CONFIRMED') return 'success'");
+    expect(evidence).toContain("if (status === 'UNCONFIRMED') return 'inprogress'");
+    expect(evidence).toContain("return 'default'");
+  });
+
+  it('keeps one spacing scale, a loading line, and tables that wrap at panel width', () => {
+    for (const source of [panel, setup, lots]) {
+      expect(source).toContain('space="space.300"');
+      expect(source).toContain('space="space.100"');
+      expect(source).toContain('<Spinner');
+      expect(source).toContain('label="Loading…"');
+      expect(source).toContain('>Loading…</Text>');
+    }
+    expect(lots).toContain('colSpan: 6');
+    expect(lots).toContain("content: 'Estimates'");
+    expect(lots).toContain('Proposed ');
+    expect(lots).toContain('isFixedSize');
+    expect(panel).not.toContain('DynamicTable');
+    expect(panel).toContain('Needs attention');
+    expect(panel).toContain('Show all ');
+    expect(panel).toContain('Save outcome for ');
+    expect(panel).toContain('Record outcome');
+    expect(panel).toContain('Lot ${signal.lotId} · ${signal.product}');
+    expect(panel).not.toContain('<Heading as="h1" size="medium">BatchShield</Heading>');
+    expect(lots).not.toContain('<Heading as="h1" size="medium">Lots</Heading>');
+    const investigation = sliceBetween(panel, 'function Investigation', 'function fieldError');
+    const markers = [
+      'title="Signal"',
+      '<PlanSection',
+      'title="Units"',
+      '<ContainmentSection',
+      '<SafetySection',
+      'title="Supplier and policy"',
+    ];
+    let at = -1;
+    for (const marker of markers) {
+      const next = investigation.indexOf(marker);
+      expect(next).toBeGreaterThan(at);
+      at = next;
+    }
+    expect(panel).toContain("includes('No routing actions are ready')");
+  });
+
+  it('reads setup as a numbered checklist and confirms demo cleanup', () => {
+    expect(setup).toContain('number="1"');
+    expect(setup).toContain('title="Provision"');
+    expect(setup).toContain('number="2"');
+    expect(setup).toContain('title="Readiness"');
+    expect(setup).toContain('number="3"');
+    expect(setup).toContain('title="Demo"');
+    expect(setup).toContain('number="4"');
+    expect(setup).toContain('title="Lots and policy"');
+    expect(setup).toContain('appearance="danger"');
+    expect(setup).toContain('Clean up the demo run?');
+    expect(setup).toContain('<Modal');
+    expect(setup).toContain('Clean up demo run');
+    expect(setup).toContain('showStateBody ? <Code>');
+    expect(setup).toContain("if (clean === 'no account id') return 'Sign in again, then start the demo run.'");
+    expect(setup).toContain('Loading lots and the policy');
+    expect(setup).not.toContain('setDemoStatus(step)');
   });
 });
