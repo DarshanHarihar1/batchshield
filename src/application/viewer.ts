@@ -183,9 +183,9 @@ export function proposalStatus(
   runnable: number,
   remedy: number,
 ): 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE' {
-  if (!proposal) return 'NONE';
-  // An unapproved proposal whose plan has since emptied has nothing left to approve.
-  if (!approved) return remedy > 0 ? 'PENDING' : 'NONE';
+  // A plan with nothing left to route has nothing to approve, whatever was approved before.
+  if (!proposal || remedy === 0) return 'NONE';
+  if (!approved) return 'PENDING';
   if (evidenceMatches && runnable > 0) return 'APPROVED_IN_PROGRESS';
   if (evidenceMatches && runnable === 0) return 'NONE';
   return 'PENDING';

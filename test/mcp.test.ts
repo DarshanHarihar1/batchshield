@@ -130,7 +130,7 @@ describe('lot status', () => {
     expect(lot.counts).toEqual({ eligible: 3, excluded: 1, needsEvidence: 1, notCovered: 0 });
     expect(lot.needsEvidence).toEqual([{ serial: S('00418'), missing: ['installer certificate'] }]);
     expect(lot.proposalStatus).toBe('PENDING');
-    expect(lot.money).toEqual({ proposed: 333000, applied: 0, underReview: 0, confirmed: 0 });
+    expect(lot.money).toEqual({ proposed: '$3,330', applied: '$0', underReview: '$0', confirmed: '$0' });
 
     h.hidden.add('20005');
     const partial = await lotStatus({}, h.deps);

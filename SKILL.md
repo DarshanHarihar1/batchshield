@@ -18,7 +18,7 @@ Call these when no Jira issue is open by passing `issueKey` (for example `RMA-4`
 
 Lists suspected lots and what is still pending. Pass `lotId` to ask for one lot, or leave it empty to list every suspected lot.
 
-Each lot includes the product, status, units counted, shipped units, multiplier, expected count, counts by state, units that need evidence and the missing evidence labels, proposal status, and money in cents (proposed, applied, under review, confirmed). The investigation key is included only when the caller can see that issue.
+Each lot includes the product, status, units counted, shipped units, multiplier, expected count, counts by state, units that need evidence and the missing evidence labels, proposal status, and money in dollars (proposed, applied, under review, confirmed). The investigation key is included only when the caller can see that issue.
 
 A lot whose unit tickets the caller cannot all see comes back as `lotId`, `partial: true`, `visible`, and `total` only.
 
@@ -47,4 +47,4 @@ Writes or updates the safety-review brief on the open investigation. Pass `issue
 - Say "suspected signal, not a confirmed defect".
 - Drafts are internal. A person sends them.
 - If a tool returns `NOT_VISIBLE`, say the caller cannot see every ticket involved.
-- Never invent numbers, serials, or dates. Money amounts are cents.
+- Never invent numbers, serials, or dates.

@@ -1,3 +1,4 @@
+import { proposalStatus } from '../src/application/viewer';
 import { describe, expect, it } from 'vitest';
 import { S } from './core/fixture';
 import { draftEvidenceRequest, explainUnits, updateSafetyBrief, type EvidenceWording, type BriefWording } from '../src/application/agent';
@@ -125,6 +126,14 @@ describe('plan changes', () => {
     const after = investigationView(await panelView('20001', 'admin', h.deps));
     expect(after.changes?.added).toContain(`Route ${S('00418')} (RMA-4)`);
     expect(after.changes?.estimateDeltaCents).toBe(111000);
+  });
+
+  it('shows no pending approval when an approved plan has nothing left to route', () => {
+    const proposal = { proposalId: 'p1' } as unknown as Parameters<typeof proposalStatus>[0];
+    expect(proposalStatus(proposal, true, false, 0, 0)).toBe('NONE');
+    expect(proposalStatus(proposal, true, false, 0, 2)).toBe('PENDING');
+    expect(proposalStatus(proposal, false, false, 0, 2)).toBe('PENDING');
+    expect(proposalStatus(proposal, true, true, 2, 2)).toBe('APPROVED_IN_PROGRESS');
   });
 
   it('drops a pending proposal once the plan has nothing left to route', async () => {

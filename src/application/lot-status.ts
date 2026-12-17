@@ -1,5 +1,6 @@
 import {
   EVIDENCE_LABEL,
+  formatGrouped,
   type Lot,
   type Proposal,
   type SignalCalculation,
@@ -25,7 +26,7 @@ export type LotStatusFull = {
   counts: { eligible: number; excluded: number; needsEvidence: number; notCovered: number };
   needsEvidence: LotNeedsEvidence[];
   proposalStatus: 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE';
-  money: { proposed: number; applied: number; underReview: number; confirmed: number };
+  money: { proposed: string; applied: string; underReview: string; confirmed: string };
 };
 
 export type LotStatusPartial = {
@@ -47,6 +48,10 @@ function isPartial(lot: LotStatusLot): lot is LotStatusPartial {
   return 'partial' in lot && lot.partial === true;
 }
 
+
+function usd(cents: number): string {
+  return `$${formatGrouped(cents)}`;
+}
 
 function unitPhrase(count: number): string {
   return count === 1 ? '1 unit' : `${count} units`;
@@ -110,7 +115,7 @@ async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalcu
 
   let proposal: Proposal | undefined;
   let proposalState: LotStatusFull['proposalStatus'] = 'NONE';
-  let money: LotStatusFull['money'] = { proposed: 0, applied: 0, underReview: 0, confirmed: 0 };
+  let money: LotStatusFull['money'] = { proposed: '$0', applied: '$0', underReview: '$0', confirmed: '$0' };
   if (investigation) {
     const ledger = await deps.listLedger(investigation.investigationId);
     const outcomes = await deps.listOutcomes(investigation.investigationId);
@@ -132,10 +137,10 @@ async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalcu
         paired.plan.remedy.length,
       );
       money = {
-        proposed: paired.plan.money.proposedCents,
-        applied: paired.plan.money.appliedCents,
-        underReview: paired.plan.money.underReviewCents,
-        confirmed: paired.plan.money.confirmedCents,
+        proposed: usd(paired.plan.money.proposedCents),
+        applied: usd(paired.plan.money.appliedCents),
+        underReview: usd(paired.plan.money.underReviewCents),
+        confirmed: usd(paired.plan.money.confirmedCents),
       };
     }
   }
