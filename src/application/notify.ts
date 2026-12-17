@@ -80,6 +80,17 @@ export async function notifyApprover(
   const ledger = await deps.listLedger(input.investigation.investigationId);
   const prev = ledger.find((entry) => entry.actionId === actionId);
   if (prev?.status === 'APPLIED' || prev?.status === 'BLOCKED') return;
+  // One notice per waiting period: a plan that replaces a plan still waiting does not notify again.
+  // Approval-gated actions are the trace of an approval.
+  const approvals = ledger
+    .filter((entry) => ['ROUTE_UNIT', 'WITHDRAW_GUIDANCE', 'CREATE_REVIEW_TASK'].includes(entry.kind) && entry.updatedAt)
+    .map((entry) => entry.updatedAt)
+    .sort();
+  const lastApprovedAt = approvals[approvals.length - 1] ?? '';
+  const alreadyWaiting = ledger.some((entry) =>
+    entry.kind === 'NOTIFY_APPROVER' && entry.actionId !== actionId
+    && entry.status === 'APPLIED' && entry.updatedAt > lastApprovedAt);
+  if (alreadyWaiting) return;
 
   const attempts = (prev?.attempts ?? 0) + 1;
   const base = {

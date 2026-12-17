@@ -77,7 +77,7 @@ describe('§12 seed through forge', () => {
     if (!proposalId) throw new Error('missing proposal');
     const denied = await approve({ proposalId }, 'agent', h.deps);
     expect(denied).toEqual({ ok: false, reason: 'NOT_APPROVER' });
-    expect(h.comments.filter((comment) => comment.approver)).toHaveLength(2);
+    expect(h.comments.filter((comment) => comment.approver)).toHaveLength(1);
     expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(0);
     expect(h.approvals.size).toBe(0);
 

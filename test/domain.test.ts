@@ -114,7 +114,7 @@ describe('approver notification', () => {
     expect(paragraph.content.some((node) => node.type === 'text' && node.text?.includes('[BS:abc]'))).toBe(true);
   });
 
-  it('notifies once per proposal on the investigation, then again when the proposal is superseded', async () => {
+  it('notifies once while a plan waits, even when a newer plan replaces it', async () => {
     const h = harness();
     const snap = await recomputeNow(h.deps);
     const investigationIssueId = b26(snap).investigation.investigationIssueId;
@@ -154,9 +154,17 @@ describe('approver notification', () => {
     }, 'agent', h.deps);
     expect(confirmed.ok).toBe(true);
     const again = h.comments.filter((comment) => comment.approver);
-    expect(again).toHaveLength(2);
+    expect(again).toHaveLength(1);
     expect(again.every((comment) => comment.issueId === investigationIssueId)).toBe(true);
     expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(0);
+
+    // After an approval, the next plan that waits notifies again.
+    const proposalId = (await h.deps.getInvestigation(b26(await recomputeNow(h.deps)).investigation.investigationId))?.latestProposalId;
+    if (!proposalId) throw new Error('missing proposal');
+    expect((await approve({ proposalId }, 'admin', h.deps)).ok).toBe(true);
+    await confirmEvidence({ issueId: '20004', key: 'PHYSICAL_DAMAGE', value: true, source: 'AGENT_CONFIRMED' }, 'agent', h.deps);
+    await recomputeNow(h.deps);
+    expect(h.comments.filter((comment) => comment.approver)).toHaveLength(2);
   });
 });
 
