@@ -8,8 +8,11 @@ import {
   findLink,
   linkIssues,
   lookupIssueByKey,
+  assignIssue,
+  postApproverComment,
   postComment,
   postInternalComment,
+  readIssueAssignment,
   visibleIssueIds,
 } from './adapters/jira-write';
 import {
@@ -117,6 +120,9 @@ export function buildDeps(): AppDeps {
     postInternalComment,
     postComment,
     findCommentsByMarker,
+    readIssueAssignment,
+    assignIssue,
+    postApproverComment,
     linkIssues,
     findLink,
     visibleIssueIds,

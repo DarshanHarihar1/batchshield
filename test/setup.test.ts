@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Investigation } from '../src/core/index';
 import { advanceDemoRun, cleanupDemoRun } from '../src/application/demo-run';
 import { EU_PROJECT_KEY, demoMarker } from '../src/application/demo-seed';
-import { importLots } from '../src/application/lots-import';
+import { importLots, parseLotsCsv } from '../src/application/lots-import';
 import { loadReadiness } from '../src/application/readiness';
 import { listUnresolved } from '../src/application/unresolved';
 import { T, mapping, normalize, raw } from './core/fixture';
@@ -217,6 +217,32 @@ describe('setup', () => {
     expect(overlap.ok).toBe(false);
     if (!overlap.ok) expect(overlap.errors.some((error) => error.includes('range overlap'))).toBe(true);
     expect(saved).toHaveLength(0);
+  });
+
+  it('imports optional supplier and component lot columns and omits blanks', () => {
+    const meta = { importedBy: 'admin', importedAt: T };
+    const header = `${HEADER},supplier,componentLot`;
+    const present = parseLotsCsv(
+      `${header}\n${lotRow('A', 'VH3-00010', 'VH3-00020')},Northline Components,NC-RLY-2609`,
+      meta,
+    );
+    expect(present.ok).toBe(true);
+    if (present.ok) {
+      expect(present.lots[0]?.supplier).toBe('Northline Components');
+      expect(present.lots[0]?.componentLot).toBe('NC-RLY-2609');
+    }
+    const blank = parseLotsCsv(`${header}\n${lotRow('A', 'VH3-00010', 'VH3-00020')},,`, meta);
+    expect(blank.ok).toBe(true);
+    if (blank.ok) {
+      expect(blank.lots[0]?.supplier).toBeUndefined();
+      expect(blank.lots[0]?.componentLot).toBeUndefined();
+    }
+    const legacy = parseLotsCsv(`${HEADER}\n${lotRow('A', 'VH3-00010', 'VH3-00020')}`, meta);
+    expect(legacy.ok).toBe(true);
+    if (legacy.ok) {
+      expect(legacy.lots[0]?.supplier).toBeUndefined();
+      expect(legacy.lots[0]?.componentLot).toBeUndefined();
+    }
   });
 
   it('reports readiness that is not ready with a fix', async () => {

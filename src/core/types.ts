@@ -117,6 +117,10 @@ export interface Lot {
   countRule: { faultCodes: string[] } | { all: true };
   unitReplacementCents: MoneyCents;
   fieldKitCents: MoneyCents;
+  /** Component supplier. Absent on lots stored before this field existed. */
+  supplier?: string;
+  /** Supplier's lot id for the component. Absent on lots stored before this field existed. */
+  componentLot?: string;
   source: string;
   effectiveDate: string;
   importedBy: Id;
@@ -181,6 +185,11 @@ export interface Unit {
   evidenceIds: Id[];
   effectiveEvidence: EffectiveEvidence[]; // one per EVIDENCE_KEYS entry, in that order
   conflicts: UnitConflict[];
+  /**
+   * Confirmed warranty from the request form. Absent means unknown.
+   * Mixed yes and no on the same unit is unknown and does not block a kit.
+   */
+  inWarranty?: TriBool;
 }
 
 export type UnresolvedReason = 'SERIAL_MISSING' | 'LOT_UNKNOWN' | 'LOT_CONFLICT';
@@ -213,6 +222,8 @@ export interface Policy {
   investigationOwnerAccountId: Id;
   safetyReviewerAccountId: Id;
   approverAccountId: Id;
+  /** When true, a confirmed out-of-warranty unit can still be kit-eligible. Absent means false. */
+  allowGoodwill?: boolean;
   approvedBy: Id;
   approvedAt: ISODateTime;
 }
@@ -223,6 +234,7 @@ export type ReasonCode =
   | 'ALREADY_REPLACED' // row 3
   | 'WRONG_COMPONENT' // row 4
   | 'FAULT_NOT_COVERED' // row 4
+  | 'OUT_OF_WARRANTY' // confirmed out of warranty, and goodwill is not allowed
   | 'POLICY_MISSING' // row 5
   | 'POLICY_RETIRED' // row 5
   | 'POLICY_REVIEW_DUE' // row 5
@@ -273,7 +285,8 @@ export type ActionKind =
   | 'ROUTE_UNIT' // internal comment on the unit's canonical RMA (USER approver, approval)
   | 'WITHDRAW_GUIDANCE' // internal comment on the same RMA (USER approver, approval)
   | 'CREATE_REVIEW_TASK' // issue in the investigation project (USER approver, approval)
-  | 'CHASE_EVIDENCE'; // agent draft; never emitted by planInvestigation
+  | 'CHASE_EVIDENCE' // agent draft; never emitted by planInvestigation
+  | 'NOTIFY_APPROVER'; // one internal note on the investigation issue per pending proposal (APP)
 
 export interface PlannedAction {
   actionId: Id;
@@ -362,6 +375,10 @@ export interface Investigation {
     thresholdCrossedAt?: ISODateTime;
   };
   latestProposalId?: Id;
+  /** Person's hold on the lot. Never set by recompute. CONTAINED is a person's choice. */
+  containment?: Containment;
+  /** Person's safety read. Never set by recompute. Not a regulatory filing. */
+  safetyDecision?: SafetyDecision;
   lastCheckedAt: ISODateTime;
   guidance: Record<Id, GuidanceRecord>;
   /** WITHDRAWN records replaced by a later routing cycle (kept for money history). */
@@ -373,17 +390,34 @@ export interface MoneySummary {
   /** ROUTE_UNIT actions in the current remedy plan (not yet applied). */
   proposedCents: MoneyCents;
   proposedUnitIds: Id[];
-  /** ACTIVE guidance whose unit is still eligible. */
+  /** ACTIVE guidance whose unit is still eligible, excluding no trouble found. */
   appliedCents: MoneyCents;
   /** ACTIVE guidance whose unit is no longer eligible (derived UNDER_REVIEW). */
   underReviewCents: MoneyCents;
   /** WITHDRAWN guidance (history). */
   withdrawnCents: MoneyCents;
-  /** ACTIVE guidance whose recorded outcome is repaired with the kit. */
+  /** ACTIVE guidance whose recorded outcome is repaired with the kit. Shown as the realised estimate. */
   confirmedCents: MoneyCents;
 }
 
-export type OutcomeKind = 'REPAIRED_WITH_KIT' | 'REPLACEMENT_REQUIRED' | 'UNRESOLVED';
+export type ContainmentStatus = 'NONE' | 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED';
+
+export interface Containment {
+  status: ContainmentStatus;
+  note?: string;
+  setBy: Id;
+  setAt: ISODateTime;
+}
+
+export type SafetyDecisionStatus = 'NOT_ASSESSED' | 'NOT_SAFETY' | 'POSSIBLE_REPORTABLE';
+
+export interface SafetyDecision {
+  status: SafetyDecisionStatus;
+  setBy: Id;
+  setAt: ISODateTime;
+}
+
+export type OutcomeKind = 'REPAIRED_WITH_KIT' | 'REPLACEMENT_REQUIRED' | 'UNRESOLVED' | 'NO_TROUBLE_FOUND';
 
 export interface OutcomeRecord {
   investigationId: Id;

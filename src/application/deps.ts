@@ -23,6 +23,15 @@ export type IssueDraft = {
 
 export type MarkerHit = { id: string; key?: string };
 
+/** Internal approver note. Posted only on the investigation issue. */
+export type ApproverComment = {
+  issueId: string;
+  mentionAccountId: string;
+  requestKey: string;
+  requestHref?: string;
+  marker: string;
+};
+
 export type MarkerSearch = { complete: boolean; found: MarkerHit[] };
 
 /** Storage, Jira and clock. Injected so application code does not import @forge. */
@@ -55,6 +64,12 @@ export type AppDeps = {
   /** Plain comment on a Jira Software issue (the investigation project). RMA notes use postInternalComment. */
   postComment(issueId: string, body: string): Promise<{ id: string }>;
   findCommentsByMarker(as: AsWho, issueId: string, actionId: string): Promise<MarkerSearch>;
+  /** Assignee and site origin, as the app. Origin comes from the issue self URL. */
+  readIssueAssignment(issueId: string): Promise<{ assigneeAccountId?: string; origin: string }>;
+  /** Assign an investigation issue, as the app. */
+  assignIssue(issueId: string, accountId: string): Promise<void>;
+  /** Internal ADF comment on the investigation issue, as the app. Never an RMA request. */
+  postApproverComment(input: ApproverComment): Promise<{ id: string }>;
   linkIssues(inwardId: string, outwardId: string): Promise<{ id: string }>;
   findLink(as: AsWho, issueId: string, otherIssueId: string): Promise<MarkerSearch>;
   visibleIssueIds(issueIds: string[]): Promise<Set<string>>;

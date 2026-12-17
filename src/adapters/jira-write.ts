@@ -1,6 +1,7 @@
 import api, { route } from '@forge/api';
 import { HttpStatusError } from '../application/http-error';
-import type { AsWho, IssueDraft, MarkerSearch } from '../application/deps';
+import { approverCommentDoc } from '../application/notify';
+import type { ApproverComment, AsWho, IssueDraft, MarkerSearch } from '../application/deps';
 
 type RoutePath = ReturnType<typeof route>;
 
@@ -157,6 +158,46 @@ export async function postInternalComment(issueId: string, body: string): Promis
   const properties: { key: string; value: unknown }[] = [{ key: 'sd.public.comment', value: { internal: true } }];
   if (actionId) properties.push({ key: 'batchshield.actionId', value: { actionId } });
   const got = await call('user', 'POST', route`/rest/api/2/issue/${issueId}/comment`, { body, properties });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const id = isRecord(got.body) ? idOf(got.body.id) : '';
+  if (!id) throw new Error('Jira comment create returned no id');
+  return { id };
+}
+
+function originOf(self: string): string {
+  try {
+    return new URL(self).origin;
+  } catch {
+    return '';
+  }
+}
+
+/** Assignee and site origin, as the app. `self` is the issue URL Jira returns. */
+export async function readIssueAssignment(issueId: string): Promise<{ assigneeAccountId?: string; origin: string }> {
+  const got = await call('app', 'GET', route`/rest/api/3/issue/${issueId}?fields=assignee`);
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const self = isRecord(got.body) && typeof got.body.self === 'string' ? got.body.self : '';
+  const fields = isRecord(got.body) && isRecord(got.body.fields) ? got.body.fields : {};
+  const assignee = isRecord(fields.assignee) ? fields.assignee : undefined;
+  const accountId = assignee && typeof assignee.accountId === 'string' ? assignee.accountId : '';
+  return { origin: originOf(self), ...(accountId ? { assigneeAccountId: accountId } : {}) };
+}
+
+/** PUT assignee. 204 is success. Scope is the existing write:jira-work grant. */
+export async function assignIssue(issueId: string, accountId: string): Promise<void> {
+  const got = await call('app', 'PUT', route`/rest/api/3/issue/${issueId}/assignee`, { accountId });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+}
+
+/** ADF comment as the app. Internal via sd.public.comment. No jsdPublic flag. */
+export async function postApproverComment(input: ApproverComment): Promise<{ id: string }> {
+  const actionId = /^\[BS:(.+)\]$/.exec(input.marker)?.[1] ?? '';
+  const properties: { key: string; value: unknown }[] = [{ key: 'sd.public.comment', value: { internal: true } }];
+  if (actionId) properties.push({ key: 'batchshield.actionId', value: { actionId } });
+  const got = await call('app', 'POST', route`/rest/api/3/issue/${input.issueId}/comment`, {
+    body: approverCommentDoc(input),
+    properties,
+  });
   if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
   const id = isRecord(got.body) ? idOf(got.body.id) : '';
   if (!id) throw new Error('Jira comment create returned no id');

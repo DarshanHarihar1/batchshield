@@ -33,6 +33,7 @@ const RULE_TEXT: Record<ReasonCode, string> = {
   ALREADY_REPLACED: 'a replacement was already shipped',
   WRONG_COMPONENT: 'the component is not covered by the policy',
   FAULT_NOT_COVERED: 'the fault code is not covered by the policy',
+  OUT_OF_WARRANTY: 'out of warranty',
   POLICY_MISSING: 'no active policy',
   POLICY_RETIRED: 'the policy is retired',
   POLICY_REVIEW_DUE: 'the policy is past its review date',

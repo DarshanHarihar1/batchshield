@@ -18,7 +18,7 @@ Call these when no Jira issue is open by passing `issueKey` (for example `RMA-4`
 
 Lists suspected lots and what is still pending. Pass `lotId` to ask for one lot, or leave it empty to list every suspected lot.
 
-Each lot includes the product, status, units counted, shipped units, multiplier, expected count, counts by state, units that need evidence and the missing evidence labels, proposal status, and money in dollars (proposed, applied, under review, confirmed). The investigation key is included only when the caller can see that issue.
+Each lot includes the product, status, units counted, shipped units, multiplier, expected count, counts by state, units that need evidence and the missing evidence labels, proposal status, and money in dollars (proposed, applied, under review, realised estimate). Supplier and component lot are included when the lot has them. The investigation key is included only when the caller can see that issue.
 
 A lot whose unit tickets the caller cannot all see comes back as `lotId`, `partial: true`, `visible`, and `total` only.
 
@@ -32,14 +32,14 @@ Drafts the customer evidence request as an internal comment. Pass `issueKey` or 
 
 ### bs-safety-brief
 
-Writes or updates the safety-review brief on the open investigation. Pass `issueKey` or `lotId`. `lotId` uses the open investigation for that lot.
+Writes or updates the safety assessment brief on the open investigation. Pass `issueKey` or `lotId`. `lotId` uses the open investigation for that lot. The brief is a suspected signal, not a confirmed defect, and it is not a regulatory filing.
 
 ## Flow
 
 1. `bs-lot-status` to see which lots look suspicious and what is pending.
 2. `bs-explain-unit` with an `issueKey` or `serial` from that lot.
 3. `bs-draft-evidence-request` for a unit that needs evidence.
-4. `bs-safety-brief` with the `issueKey` or `lotId` when the safety review should be updated.
+4. `bs-safety-brief` with the `issueKey` or `lotId` when the safety assessment should be updated.
 
 ## Rules
 

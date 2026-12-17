@@ -171,6 +171,10 @@ export function parseLotsCsv(
     if (serialPrefix) lot.serialPrefix = serialPrefix;
     if (serialFrom) lot.serialFrom = serialFrom;
     if (serialTo) lot.serialTo = serialTo;
+    const supplier = cell(cols, row, 'supplier');
+    const componentLot = cell(cols, row, 'componentLot');
+    if (supplier) lot.supplier = supplier;
+    if (componentLot) lot.componentLot = componentLot;
     if (shipEnd) {
       if (!Number.isFinite(Date.parse(shipEnd))) errors.push(`Row ${line}: shipEnd is not a date`);
       else lot.shipEnd = new Date(Date.parse(shipEnd)).toISOString();

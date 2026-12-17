@@ -70,6 +70,7 @@ const REASON_PHRASE: Partial<Record<ReasonCode, string>> = {
   POLICY_RETIRED: 'policy no longer usable',
   POLICY_REVIEW_DUE: 'policy no longer usable',
   EVIDENCE_REQUIRED: 'required evidence no longer confirmed',
+  OUT_OF_WARRANTY: 'out of warranty',
 };
 
 type ReasonSituation = 'LEFT_LOT' | 'POLICY_REVISION';
@@ -232,7 +233,7 @@ export function planInvestigation(input: PlanInput): PlanResult {
       actionId: safetyId,
       kind: 'CREATE_SAFETY_REVIEW',
       investigationId: inv,
-      summary: `Product safety review — lot ${lot.lotId} · ${lot.product}`,
+      summary: `Safety assessment — lot ${lot.lotId}`,
       body: templateBrief(safetyId, buildBriefFacts(lot, signal, units, decisions, policy, siblings ?? [])),
       visibility: 'RESTRICTED_PROJECT',
       executionAs: 'APP',
@@ -383,7 +384,9 @@ export function planInvestigation(input: PlanInput): PlanResult {
     perUnitCents,
     proposedCents: proposed.reduce((sum, action) => sum + (action.estimateCents ?? 0), 0),
     proposedUnitIds: proposed.flatMap(action => (action.unitId ? [action.unitId] : [])),
-    appliedCents: sumCents(records.filter(record => guidanceView[record.unitId] === 'ACTIVE')),
+    appliedCents: sumCents(records.filter(
+      record => guidanceView[record.unitId] === 'ACTIVE' && outcomeByUnit[record.unitId] !== 'NO_TROUBLE_FOUND',
+    )),
     underReviewCents: sumCents(records.filter(record => guidanceView[record.unitId] === 'UNDER_REVIEW')),
     withdrawnCents:
       sumCents(records.filter(record => guidanceView[record.unitId] === 'WITHDRAWN')) +
@@ -511,7 +514,7 @@ export function checkApproval(input: {
   return { ok: true };
 }
 
-const OUTCOME_KINDS: readonly string[] = ['REPAIRED_WITH_KIT', 'REPLACEMENT_REQUIRED', 'UNRESOLVED'];
+const OUTCOME_KINDS: readonly string[] = ['REPAIRED_WITH_KIT', 'REPLACEMENT_REQUIRED', 'UNRESOLVED', 'NO_TROUBLE_FOUND'];
 
 export function checkOutcome(input: {
   investigation: Investigation;

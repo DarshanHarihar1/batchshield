@@ -49,7 +49,7 @@ describe('concurrent approve', () => {
     expect(results.filter((result) => !result.ok)).toHaveLength(1);
     const routed = Object.values((await h.lot()).guidance).filter((record) => record.state === 'ACTIVE');
     expect(routed.length).toBeGreaterThan(0);
-    expect(h.comments).toHaveLength(routed.length);
+    expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(routed.length);
   });
 });
 
@@ -196,7 +196,7 @@ describe('agent actions', () => {
       accountId: 'agent',
     }, h.deps, failEvidence);
     expect(nothing).toEqual({ ok: false, reason: 'NOTHING_TO_ASK', internalChecks: [] });
-    expect(h.comments).toHaveLength(0);
+    expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(0);
 
     const first = await draftEvidenceRequest({
       issueId: '20004',
@@ -207,12 +207,12 @@ describe('agent actions', () => {
     if (!first.ok || first.existing) throw new Error('expected a new draft');
     expect(first.draft).toContain("a copy of the electrician's or installer's certificate for this installation");
     expect(first.draft).not.toContain('[BS:');
-    expect(h.comments).toHaveLength(1);
-    expect(h.comments[0]?.plain).toBe(false);
-    expect(h.comments[0]?.issueId).toBe('20004');
-    expect(h.comments[0]?.body).toContain(`BatchShield draft customer request [BS:`);
-    expect(h.comments[0]?.body).toContain(first.draft);
-    expect(h.comments[0]?.body).toContain('Check it, then paste it into "Reply to customer":');
+    const drafts = h.comments.filter((comment) => comment.issueId === '20004');
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.plain).toBe(false);
+    expect(drafts[0]?.body).toContain(`BatchShield draft customer request [BS:`);
+    expect(drafts[0]?.body).toContain(first.draft);
+    expect(drafts[0]?.body).toContain('Check it, then paste it into "Reply to customer":');
 
     const second = await draftEvidenceRequest({
       issueId: '20004',
@@ -224,7 +224,7 @@ describe('agent actions', () => {
       },
     });
     expect(second).toEqual({ ok: true, existing: true, commentId: first.commentId });
-    expect(h.comments).toHaveLength(1);
+    expect(h.comments.filter((comment) => comment.issueId === '20004')).toHaveLength(1);
   });
 
   it('uses the template when the model text contains a marker', async () => {

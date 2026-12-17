@@ -4,10 +4,12 @@ import {
   diffProposals,
   ticketEvidence,
   type ActionLine,
+  type ContainmentStatus,
   type EvidenceItem,
   type EvidenceKey,
   type EvidenceValue,
   type GuidanceView,
+  type Investigation,
   type Lot,
   type OutcomeKind,
   type PlanResult,
@@ -15,6 +17,7 @@ import {
   type Policy,
   type Proposal,
   type ReasonCode,
+  type SafetyDecisionStatus,
   type Unit,
   type UnitState,
 } from '../core/index';
@@ -70,6 +73,21 @@ export type ActionPreview = {
   body: string;
 };
 
+export type PanelContainment = {
+  status: ContainmentStatus;
+  note?: string;
+  setAt?: string;
+  newReports: number;
+  canSet: boolean;
+};
+
+export type PanelSafety = {
+  status: SafetyDecisionStatus;
+  setAt?: string;
+  daysAfterFirstReport?: number;
+  canSet: boolean;
+};
+
 export type PanelView =
   | {
       partial: true;
@@ -77,6 +95,15 @@ export type PanelView =
       totalCount: number;
       units: PartialUnit[];
       canApprove: false;
+      supplier?: string;
+      componentLot?: string;
+      /** Present when the lot is on hold or marked contained. Count only; no ticket keys. */
+      containment?: {
+        status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED';
+        note?: string;
+        setAt: string;
+        newReports: number;
+      };
     }
   | {
       partial: false;
@@ -131,6 +158,10 @@ export type PanelView =
       reconcile: number;
       blocked: number;
       changes: { added: string[]; removed: string[]; estimateDeltaCents: number } | null;
+      supplier?: string;
+      componentLot?: string;
+      containment: PanelContainment;
+      safety: PanelSafety;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -216,12 +247,16 @@ export async function panelView(issueId: string, accountId: string, deps: AppDep
   const visibleCount = all.filter((id) => visible.has(id)).length;
   const fullView = all.length === visibleCount && all.every((id) => visible.has(id));
   if (!fullView) {
+    const hold = holdBanner(world, lotId, view.investigation);
     return {
       partial: true,
       visibleCount,
       totalCount: all.length,
       units: partialUnits(world, lotId, visible),
       canApprove: false,
+      ...(lot.supplier ? { supplier: lot.supplier } : {}),
+      ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
+      ...(hold ? { containment: hold } : {}),
     };
   }
 
@@ -408,7 +443,99 @@ async function fullViewOf(
     reconcile: plan.reconcile.length,
     blocked: plan.blocked.length,
     changes,
+    ...(lot.supplier ? { supplier: lot.supplier } : {}),
+    ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
+    containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
+    safety: safetyOf(investigation, policy, accountId),
   };
+}
+
+const DAY_MS = 86_400_000;
+const HOLDS = new Set(['QUARANTINE', 'INSPECT_BEFORE_USE', 'CONTAINED']);
+
+function canSetContainment(policy: Policy | undefined, accountId: string): boolean {
+  if (!policy || !accountId) return false;
+  return accountId === policy.approverAccountId
+    || accountId === policy.investigationOwnerAccountId
+    || accountId === policy.safetyReviewerAccountId;
+}
+
+/** Tickets in the lot, including ones that are not in the signal, reported strictly after setAt. */
+export function newReportsSince(world: World, lotId: string, setAt: string): number {
+  const cutoff = Date.parse(setAt);
+  if (!Number.isFinite(cutoff)) return 0;
+  const ids = new Set<string>();
+  for (const unit of world.units) {
+    if (unit.lot.status !== 'RESOLVED' || unit.lot.lotId !== lotId) continue;
+    for (const id of unit.issueIds) ids.add(id);
+  }
+  for (const item of world.unresolved) {
+    if (item.lotId === lotId) ids.add(item.issueId);
+  }
+  let count = 0;
+  for (const id of ids) {
+    const record = world.tickets.find((item) => item.ticket.issueId === id);
+    const at = record ? Date.parse(record.ticket.reportedAt) : Number.NaN;
+    if (Number.isFinite(at) && at > cutoff) count += 1;
+  }
+  return count;
+}
+
+function daysAfterFirstReport(setAt: string, firstReportAt: string | undefined): number | undefined {
+  if (!firstReportAt) return undefined;
+  const set = Date.parse(setAt);
+  const first = Date.parse(firstReportAt);
+  if (!Number.isFinite(set) || !Number.isFinite(first)) return undefined;
+  return Math.floor((set - first) / DAY_MS);
+}
+
+function containmentOf(
+  world: World,
+  lotId: string,
+  investigation: Investigation,
+  policy: Policy | undefined,
+  accountId: string,
+): PanelContainment {
+  const stored = investigation.containment;
+  const view: PanelContainment = {
+    status: stored?.status ?? 'NONE',
+    newReports: stored ? newReportsSince(world, lotId, stored.setAt) : 0,
+    canSet: canSetContainment(policy, accountId),
+  };
+  if (stored?.note) view.note = stored.note;
+  if (stored?.setAt) view.setAt = stored.setAt;
+  return view;
+}
+
+function holdBanner(
+  world: World,
+  lotId: string,
+  investigation: Investigation,
+): { status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED'; note?: string; setAt: string; newReports: number } | undefined {
+  const stored = investigation.containment;
+  if (!stored || !HOLDS.has(stored.status)) return undefined;
+  if (stored.status !== 'QUARANTINE' && stored.status !== 'INSPECT_BEFORE_USE' && stored.status !== 'CONTAINED') {
+    return undefined;
+  }
+  return {
+    status: stored.status,
+    setAt: stored.setAt,
+    newReports: newReportsSince(world, lotId, stored.setAt),
+    ...(stored.note ? { note: stored.note } : {}),
+  };
+}
+
+function safetyOf(investigation: Investigation, policy: Policy | undefined, accountId: string): PanelSafety {
+  const stored = investigation.safetyDecision;
+  const view: PanelSafety = {
+    status: stored?.status ?? 'NOT_ASSESSED',
+    canSet: !!policy && accountId === policy.safetyReviewerAccountId,
+  };
+  if (!stored) return view;
+  view.setAt = stored.setAt;
+  const days = daysAfterFirstReport(stored.setAt, investigation.detection.firstReportAt);
+  if (days !== undefined) view.daysAfterFirstReport = days;
+  return view;
 }
 
 function changeLine(world: World, line: ActionLine): string {

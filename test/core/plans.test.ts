@@ -125,6 +125,12 @@ describe('planInvestigation edges', () => {
     expect(planned.remedy).toEqual([]);
   });
 
+  it('titles the safety issue as a safety assessment for the lot', () => {
+    const planned = planFor(opened(), []);
+    const safety = planned.automatic.find(action => action.kind === 'CREATE_SAFETY_REVIEW');
+    expect(safety?.summary).toBe(`Safety assessment — lot ${LOT.lotId}`);
+  });
+
   it('skips the safety review when the policy is not safety-relevant', () => {
     const quiet: Policy = { ...policy, safetyRelevant: false };
     const planned = planFor(opened(), [], RAWS, CONFIRMATIONS, quiet);

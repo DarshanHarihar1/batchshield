@@ -41,7 +41,10 @@ describe('§12 seed through forge', () => {
     expect(h.links.some((link) =>
       link.inwardId === investigationIssueId || link.outwardId === investigationIssueId,
     )).toBe(true);
-    expect(h.comments).toHaveLength(0);
+    const notices = h.comments.filter((comment) => comment.approver);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.issueId).toBe(investigationIssueId);
+    expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(0);
     expect(h.approvals.size).toBe(0);
   });
 
@@ -74,7 +77,8 @@ describe('§12 seed through forge', () => {
     if (!proposalId) throw new Error('missing proposal');
     const denied = await approve({ proposalId }, 'agent', h.deps);
     expect(denied).toEqual({ ok: false, reason: 'NOT_APPROVER' });
-    expect(h.comments).toHaveLength(0);
+    expect(h.comments.filter((comment) => comment.approver)).toHaveLength(2);
+    expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(0);
     expect(h.approvals.size).toBe(0);
 
     h.hidden.add('20005');
@@ -92,10 +96,11 @@ describe('§12 seed through forge', () => {
     if (!proposalId) throw new Error('missing proposal');
     const result = await approve({ proposalId }, 'admin', h.deps);
     expect(result.ok).toBe(true);
-    expect(h.comments.map((comment) => comment.issueId).sort()).toEqual(CANONICAL);
-    expect(h.comments).toHaveLength(4);
+    const routed = h.comments.filter((comment) => !comment.approver);
+    expect(routed.map((comment) => comment.issueId).sort()).toEqual(CANONICAL);
+    expect(routed).toHaveLength(4);
     const routes = [...h.ledger.values()].filter((entry) => entry.kind === 'ROUTE_UNIT' && entry.status === 'APPLIED');
-    for (const comment of h.comments) {
+    for (const comment of routed) {
       const route = routes.find((entry) => entry.targetIssueId === comment.issueId);
       expect(route).toBeDefined();
       expect(comment.body).toContain(`[BS:${route?.actionId}]`);
@@ -177,13 +182,14 @@ describe('deadline then continue', () => {
       expect(approved.stopped?.reason).toBe('DEADLINE');
       expect(approved.remaining).toHaveLength(2);
     }
-    expect(h.comments).toHaveLength(2);
+    expect(h.comments.filter((comment) => !comment.approver)).toHaveLength(2);
     expect(h.approvals.size).toBe(1);
 
     const continued = await continueExecution({ investigationId: (await h.lot()).investigationId }, 'admin', h.deps);
     expect(continued.ok).toBe(true);
-    expect(h.comments).toHaveLength(4);
-    expect(h.comments.map((comment) => comment.issueId).sort()).toEqual(CANONICAL);
+    const routed = h.comments.filter((comment) => !comment.approver);
+    expect(routed).toHaveLength(4);
+    expect(routed.map((comment) => comment.issueId).sort()).toEqual(CANONICAL);
     expect(h.approvals.size).toBe(1);
   });
 });

@@ -69,6 +69,13 @@ function deps() {
       throw new Error('unexpected comment');
     },
     findCommentsByMarker: async () => ({ complete: true, found: [] }),
+    readIssueAssignment: async () => ({ origin: 'https://example.atlassian.net' }),
+    assignIssue: async () => {
+      throw new Error('unexpected assign');
+    },
+    postApproverComment: async () => {
+      throw new Error('unexpected approver comment');
+    },
     linkIssues: async () => {
       throw new Error('unexpected link');
     },

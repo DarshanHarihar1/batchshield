@@ -207,4 +207,29 @@ describe('outcomes', () => {
       reason: 'BAD_OUTCOME',
     });
   });
+
+  it('keeps no trouble found on the unit and out of applied and realised money', () => {
+    const { inv, ledger } = routed();
+    const records = Object.values(inv.guidance);
+    const clear = records.find(record => record.serial === S('00412'));
+    const repaired = records.find(record => record.serial === S('00415'));
+    if (!clear || !repaired) throw new Error('expected routed units');
+    const marked = planOf(inv, ledger, CONFIRMATIONS, policy, [
+      outcome(inv, clear.unitId, clear.routeActionId, 'NO_TROUBLE_FOUND', T),
+      outcome(inv, repaired.unitId, repaired.routeActionId, 'REPAIRED_WITH_KIT', T),
+    ]);
+    expect(marked.outcomes[clear.unitId]).toBe('NO_TROUBLE_FOUND');
+    expect(marked.outcomes[repaired.unitId]).toBe('REPAIRED_WITH_KIT');
+    const activeSum = records
+      .filter(record => marked.guidance[record.unitId] === 'ACTIVE')
+      .reduce((sum, record) => sum + record.estimateCents, 0);
+    expect(marked.money.appliedCents).toBe(activeSum - clear.estimateCents);
+    expect(marked.money.confirmedCents).toBe(repaired.estimateCents);
+    expect(checkOutcome({
+      investigation: inv,
+      plan: marked,
+      unitId: clear.unitId,
+      outcome: 'NO_TROUBLE_FOUND',
+    })).toEqual({ ok: true, routeActionId: clear.routeActionId, serial: clear.serial });
+  });
 });
