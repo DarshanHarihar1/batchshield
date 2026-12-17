@@ -1,1 +1,10 @@
-export const CORE_VERSION = 'core-probe-1';
+export const CORE_VERSION = 'core-1';
+
+export * from './types';
+export * from './identity';
+export * from './normalize';
+export * from './lots';
+export * from './evidence';
+export * from './units';
+export * from './signal';
+export * from './decisions';
