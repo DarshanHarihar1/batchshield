@@ -244,7 +244,7 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
     const spoken: SpokenLot = {
       ...lot,
       status: signalWords(lot.status),
-      proposalStatus: planLabel(lot.proposalStatus),
+      proposalStatus: planColumnLabel(lot.proposalStatus, false),
     };
     const facts = await investigationWords(deps, lot.lotId);
     if (facts) {
@@ -306,10 +306,20 @@ function safetyLabel(status: SafetyDecisionStatus | undefined): string {
   return 'Not assessed';
 }
 
-function planLabel(status: LotStatusFull['proposalStatus']): string {
+/** Pending proposal, applied guidance with nothing left pending, or nothing to approve. */
+export function planColumnLabel(
+  status: LotStatusFull['proposalStatus'],
+  appliedGuidance: boolean,
+): string {
   if (status === 'PENDING') return 'Awaiting approval';
-  if (status === 'APPROVED_IN_PROGRESS') return 'Approved';
-  return 'No plan';
+  if (status === 'APPROVED_IN_PROGRESS') return 'Posting';
+  if (status === 'NONE' && appliedGuidance) return 'Applied';
+  return 'Nothing to approve';
+}
+
+function appliedGuidance(investigation: { guidance: Record<string, { state: string } | undefined> } | undefined): boolean {
+  if (!investigation) return false;
+  return Object.values(investigation.guidance).some((record) => record?.state === 'ACTIVE');
 }
 
 function pageRank(row: LotsPageRow): number {
@@ -329,7 +339,7 @@ async function pageDecoration(
   return {
     containment: containmentLabel(investigation?.containment?.status),
     safety: investigation && !(await canSeeSafety(deps, investigation)) ? 'Restricted' : safetyLabel(investigation?.safetyDecision?.status),
-    plan: planLabel(row.proposalStatus),
+    plan: planColumnLabel(row.proposalStatus, appliedGuidance(investigation)),
     investigationRestricted: restricted,
     canPack: row.status === 'SUSPECTED' && !!issueId && !restricted,
   };

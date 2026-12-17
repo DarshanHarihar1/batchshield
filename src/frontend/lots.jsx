@@ -122,15 +122,57 @@ function investigationNode(row) {
   return <Text>Not opened</Text>;
 }
 
-function estimateLines(money) {
+export function moneyIsZero(value) {
+  const text = shown(value, '$0').replace(/,/g, '');
+  const match = /-?\d+(?:\.\d+)?/.exec(text);
+  if (!match) return true;
+  const amount = Number(match[0]);
+  return !Number.isFinite(amount) || amount === 0;
+}
+
+export function estimateLinesText(money) {
   const figures = money || {};
+  const lines = [
+    `Proposed ${moneyText(figures.proposed)}`,
+    `Applied ${moneyText(figures.applied)}`,
+    `Realised ${moneyText(figures.realisedEstimate)}`,
+  ];
+  if (!moneyIsZero(figures.underReview)) {
+    lines.push(`Under review estimate ${moneyText(figures.underReview)}`);
+  }
+  return lines;
+}
+
+function estimateLines(money) {
   return (
     <Stack space="space.050">
-      <Text>{`Proposed ${moneyText(figures.proposed)}`}</Text>
-      <Text>{`Applied ${moneyText(figures.applied)}`}</Text>
-      <Text>{`Realised ${moneyText(figures.realisedEstimate)}`}</Text>
+      {estimateLinesText(money).map((line) => (
+        <Text key={line}>{line}</Text>
+      ))}
     </Stack>
   );
+}
+
+export function needsEvidenceText(items) {
+  const serials = (Array.isArray(items) ? items : [])
+    .map((item) => (item && typeof item.serial === 'string' ? item.serial.trim() : ''))
+    .filter((serial) => serial && serial !== 'undefined' && serial !== 'null');
+  const count = serials.length;
+  if (count === 0) return '';
+  const noun = count === 1 ? 'unit needs' : 'units need';
+  const head = `${formatCount(count)} ${noun} evidence`;
+  const first = serials.slice(0, 5);
+  const rest = count - first.length;
+  const tail = rest > 0 ? `${first.join(', ')}, and ${formatCount(rest)} more` : first.join(', ');
+  return `${head}: ${tail}.`;
+}
+
+export function holdLine(value) {
+  return `Hold: ${shown(value, 'No hold').toLowerCase()}`;
+}
+
+export function safetyLine(value) {
+  return `Safety: ${shown(value, 'Not assessed').toLowerCase()}`;
 }
 
 function pairLines(primary, secondary) {
@@ -150,16 +192,11 @@ function LotDetail({ row, pack, busy, onDownload }) {
       </Text>
     );
   }
-  const money = row.money || {};
+  const needsEvidence = needsEvidenceText(row.needsEvidence);
   return (
     <Stack space="space.100">
-      <Fact label="Under review estimate">{moneyText(money.underReview)}</Fact>
       <Fact label="Investigation">{investigationNode(row)}</Fact>
-      {Array.isArray(row.needsEvidence) && row.needsEvidence.length > 0 ? (
-        <Text>
-          {`${formatCount(row.needsEvidence.length)} ${row.needsEvidence.length === 1 ? 'unit needs' : 'units need'} evidence: ${row.needsEvidence.map((item) => item.serial).filter(Boolean).join(', ')}.`}
-        </Text>
-      ) : null}
+      {needsEvidence ? <Text>{needsEvidence}</Text> : null}
       {row.canPack ? (
         <Stack space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
@@ -244,7 +281,7 @@ const App = () => {
             <Stack space="space.050">
               <Text weight="medium">{shown(row.lotId, 'Lot')}</Text>
               <Text size="small" color="color.text.subtle">{shown(row.product, 'Product not recorded')}</Text>
-              <Text size="small">{shown(row.plan, 'No plan')}</Text>
+              <Text size="small">{shown(row.plan, 'Nothing to approve')}</Text>
             </Stack>
           ),
         },
@@ -270,7 +307,7 @@ const App = () => {
         },
         {
           key: 'hold',
-          content: pairLines(shown(row.containment, 'No hold'), `Safety ${shown(row.safety, 'Not assessed')}`),
+          content: pairLines(holdLine(row.containment), safetyLine(row.safety)),
         },
       ];
     return [

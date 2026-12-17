@@ -83,12 +83,24 @@ function stepDetail(step) {
   return detail;
 }
 
-function provisionSummary(steps, error) {
+export function provisionSummary(steps, error, provisioned) {
   if (error) return { label: 'Failed', appearance: 'removed' };
-  if (!steps.length) return { label: 'Not started', appearance: 'default' };
+  if (!steps.length) {
+    return provisioned
+      ? { label: 'Done', appearance: 'success' }
+      : { label: 'Not started', appearance: 'default' };
+  }
   if (steps.some((step) => step && step.status === 'failed')) return { label: 'Failed', appearance: 'removed' };
   if (steps.every((step) => step && step.status === 'done')) return { label: 'Done', appearance: 'success' };
   return { label: 'In progress', appearance: 'inprogress' };
+}
+
+function PrimaryButton({ children, ...props }) {
+  return (
+    <Stack alignInline="start">
+      <Button {...props} appearance="primary">{children}</Button>
+    </Stack>
+  );
 }
 
 function readinessSummary(items, booting) {
@@ -212,6 +224,7 @@ const App = () => {
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [provisionSteps, setProvisionSteps] = useState([]);
   const [provisionError, setProvisionError] = useState('');
+  const [provisioned, setProvisioned] = useState(false);
   const busyRef = useRef(false);
 
   const loadPortal = async (key) => {
@@ -236,6 +249,7 @@ const App = () => {
     ]);
     const nextItems = ready && Array.isArray(ready.items) ? ready.items : [];
     setItems(nextItems);
+    setProvisioned(ready && ready.provisioned === true);
     setUnresolved(open && Array.isArray(open) ? open : []);
     const policy = ready && ready.policy;
     if (policy) {
@@ -473,7 +487,7 @@ const App = () => {
     setStatus('State loaded. Open Show loaded state to read it.');
   });
 
-  const provisionState = provisionSummary(provisionSteps, provisionError);
+  const provisionState = provisionSummary(provisionSteps, provisionError, provisioned);
   const readinessState = readinessSummary(items, booting);
   const demoState = demoSummary(demoStatus);
   const policyState = lotsSummary(sopTitle, approverAccountId, policyStatus, importStatus);
@@ -485,7 +499,6 @@ const App = () => {
   return (
     <Stack space="space.300">
       <Stack space="space.100">
-        <Heading as="h1" size="medium">BatchShield setup</Heading>
         <Text>Work through the four steps. You can run each one again.</Text>
         {locked ? <LoadingLine /> : null}
         {status ? (
@@ -513,7 +526,7 @@ const App = () => {
           onChange={(event) => setInvestigationProjectKey(readField(event))}
         />
         <HelperMessage>Where investigations and safety assessments are opened.</HelperMessage>
-        <Button appearance="primary" isDisabled={locked} onClick={provision}>Provision</Button>
+        <PrimaryButton isDisabled={locked} onClick={provision}>Provision</PrimaryButton>
         {provisionSteps.map((step) => (
           <Inline key={step.id} space="space.100" alignBlock="center" shouldWrap>
             <Lozenge appearance={provisionAppearance(step.status)}>{provisionLabel(step.status)}</Lozenge>
@@ -530,14 +543,14 @@ const App = () => {
 
       <Step number="2" title="Readiness" summary={readinessState}>
         <Text>Checks that the site can take requests and open investigations.</Text>
-        <Button appearance="primary" isDisabled={locked} onClick={() => run(async () => {
+        <PrimaryButton isDisabled={locked} onClick={() => run(async () => {
           setStatus('Checking readiness…');
           await refreshLists();
           setStatus('Readiness checked');
         })}
         >
           Check readiness
-        </Button>
+        </PrimaryButton>
         <Text color="color.text.subtle">{rovoNote}</Text>
         {items.map((item) => (
           <Stack key={item.id} space="space.100">
@@ -589,7 +602,7 @@ const App = () => {
             <Text>What should change: the lot count goes up by one and this request is not labelled Demo data.</Text>
           </Stack>
         ) : null}
-        <Button appearance="primary" isDisabled={locked} onClick={startDemo}>Start or resume demo run</Button>
+        <PrimaryButton isDisabled={locked} onClick={startDemo}>Start or resume demo run</PrimaryButton>
         <Button appearance="warning" isDisabled={locked} onClick={() => setConfirmCleanup(true)}>Clean up demo run</Button>
       </Step>
 
@@ -668,7 +681,7 @@ const App = () => {
           onChange={(value) => setReviewDueAt(typeof value === 'string' ? value : '')}
         />
         <HelperMessage>The date this policy should be reviewed.</HelperMessage>
-        <Button appearance="primary" isDisabled={locked} onClick={save}>Save policy</Button>
+        <PrimaryButton isDisabled={locked} onClick={save}>Save policy</PrimaryButton>
         {policyStatus ? (
           <SectionMessage appearance={policyStatus === 'Policy saved' ? 'success' : policyStatus.startsWith('Saving') ? 'information' : 'error'}>
             <Text>{policyStatus}</Text>
