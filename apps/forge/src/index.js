@@ -1,5 +1,6 @@
 import Resolver from '@forge/resolver';
 import { kvs } from '@forge/kvs';
+import { createS7Form, inspectForms } from './forms.js';
 import { runLockTest } from './lock.js';
 
 const resolver = new Resolver();
@@ -16,5 +17,9 @@ resolver.define('getInfo', async ({ context }) => {
 resolver.define('runLockTest', async () => {
   return runLockTest();
 });
+
+resolver.define('s7Inspect', async () => inspectForms());
+
+resolver.define('s7Create', async () => createS7Form());
 
 export const handler = resolver.getDefinitions();
