@@ -1057,7 +1057,9 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
   if (!containment) return null;
   return (
     <Card title="Containment">
-      <Lozenge appearance={containmentAppearance(containment.status)}>{containmentLabel(containment.status)}</Lozenge>
+      <Inline>
+        <Lozenge appearance={containmentAppearance(containment.status)}>{containmentLabel(containment.status)}</Lozenge>
+      </Inline>
       {containment.status === 'NONE' ? (
         <Text>No hold is set. Later requests from this lot stay on the normal route until someone sets a hold.</Text>
       ) : null}
@@ -1083,7 +1085,9 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
             onChange={(event) => onNote(readValue(event))}
           />
           {fieldError(error, plain)}
-          <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save hold</Button>
+          <Stack alignInline="start">
+            <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save hold</Button>
+          </Stack>
         </Stack>
       ) : (
         <Text>
@@ -1101,7 +1105,9 @@ function SafetySection({ safety, safetyKey, busy, onSet, error, plainError: plai
   return (
     <Card title="Safety assessment">
       {safetyKey ? <Fact label="Safety assessment"><IssueLink issueKey={safetyKey} /></Fact> : null}
-      <Lozenge appearance={safetyAppearance(safety.status)}>{safetyLabel(safety.status)}</Lozenge>
+      <Inline>
+        <Lozenge appearance={safetyAppearance(safety.status)}>{safetyLabel(safety.status)}</Lozenge>
+      </Inline>
       <Text>Suspected signal, not a confirmed defect. This is not a filing.</Text>
       {safety.status === 'NOT_ASSESSED' && !safety.setAt ? (
         <Text>Not assessed yet. The safety reviewer records a decision here.</Text>
@@ -1118,7 +1124,9 @@ function SafetySection({ safety, safetyKey, busy, onSet, error, plainError: plai
             onChange={(next) => setStatus(readValue(next))}
           />
           {fieldError(error, plain)}
-          <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save decision</Button>
+          <Stack alignInline="start">
+            <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save decision</Button>
+          </Stack>
         </Stack>
       ) : (
         <Text>Only the safety reviewer can record this decision.</Text>
@@ -1135,7 +1143,7 @@ function PlanSection({ view, busy, showDetails, onToggleDetails, onApprove, onCo
   const removed = view.changes && Array.isArray(view.changes.removed) ? view.changes.removed.map(cleanLine).filter(Boolean) : [];
   return (
     <Card title="Repair-routing plan">
-      {view.changes ? (
+      {view.changes && (added.length > 0 || removed.length > 0 || Number(view.changes.estimateDeltaCents) !== 0) ? (
         <Stack space="space.100">
           <Heading as="h4" size="xsmall">Changed since the last plan</Heading>
           {added.map((line) => (
@@ -1149,7 +1157,9 @@ function PlanSection({ view, busy, showDetails, onToggleDetails, onApprove, onCo
       ) : null}
       {view.busy ? <Text>This investigation is busy. Refresh in a moment.</Text> : null}
       <Text>{view.headline}</Text>
-      <Button appearance="subtle" isDisabled={busy} onClick={onToggleDetails}>{showDetails ? 'Hide details' : 'Details'}</Button>
+      <Stack alignInline="start">
+        <Button appearance="subtle" isDisabled={busy} onClick={onToggleDetails}>{showDetails ? 'Hide details' : 'Details'}</Button>
+      </Stack>
       {showDetails ? (
         <Stack space="space.100">
           {otherEstimates(view).map((row) => (
