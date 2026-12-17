@@ -1,9 +1,11 @@
 import {
   EVIDENCE_LABEL,
   formatGrouped,
+  type Containment,
   type ContainmentStatus,
   type Lot,
   type Proposal,
+  type SafetyDecision,
   type SafetyDecisionStatus,
   type SignalCalculation,
 } from '../core/index';
@@ -42,9 +44,28 @@ export type LotStatusPartial = {
 
 export type LotStatusLot = LotStatusFull | LotStatusPartial;
 
+export type HoldWords = {
+  status: string;
+  note?: string;
+  setAt?: string;
+};
+
+export type SafetyWords = {
+  status: string;
+  setAt?: string;
+};
+
+/** Lot status as the agent hears it: signal and plan are words, and an open investigation adds the hold and the safety read. */
+export type SpokenLot = Omit<LotStatusFull, 'status' | 'proposalStatus'> & {
+  status: string;
+  proposalStatus: string;
+  containment?: HoldWords;
+  safetyDecision?: SafetyWords;
+};
+
 export type LotStatusResult = {
   ok: true;
-  lots: LotStatusLot[];
+  lots: Array<SpokenLot | LotStatusPartial>;
   message: string;
 };
 
@@ -208,13 +229,62 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
     })
     .sort((a, b) => a.lotId.localeCompare(b.lotId));
   if (wanted && selected.length === 0) return { ok: true, lots: [], message: 'No lot matches that id.' };
-  const lots: LotStatusLot[] = [];
+  const raw: LotStatusLot[] = [];
   for (const lot of selected) {
     const signal = world.signals.find((item) => item.lotId === lot.lotId);
     if (!signal) continue;
-    lots.push(await oneLot(deps, world, lot, signal));
+    raw.push(await oneLot(deps, world, lot, signal));
   }
-  return { ok: true, lots, message: messageFor(lots) };
+  const lots: Array<SpokenLot | LotStatusPartial> = [];
+  for (const lot of raw) {
+    if (isPartial(lot)) {
+      lots.push(lot);
+      continue;
+    }
+    const spoken: SpokenLot = {
+      ...lot,
+      status: signalWords(lot.status),
+      proposalStatus: planLabel(lot.proposalStatus),
+    };
+    const facts = await investigationWords(deps, lot.lotId);
+    if (facts) {
+      spoken.containment = facts.containment;
+      spoken.safetyDecision = facts.safetyDecision;
+    }
+    lots.push(spoken);
+  }
+  return { ok: true, lots, message: messageFor(raw) };
+}
+
+function signalWords(status: string): string {
+  if (status === 'INSUFFICIENT_DATA') return 'insufficient data';
+  return status.replaceAll('_', ' ').toLowerCase();
+}
+
+function containmentFacts(hold: Containment | undefined): HoldWords {
+  if (!hold || hold.status === 'NONE') return { status: 'No hold' };
+  const facts: HoldWords = { status: containmentLabel(hold.status), setAt: hold.setAt };
+  if (hold.note) facts.note = hold.note;
+  return facts;
+}
+
+function safetyFacts(decision: SafetyDecision | undefined): SafetyWords {
+  if (!decision || decision.status === 'NOT_ASSESSED') return { status: 'Not assessed' };
+  return { status: safetyLabel(decision.status), setAt: decision.setAt };
+}
+
+async function investigationWords(
+  deps: AppDeps,
+  lotId: string,
+): Promise<{ containment: HoldWords; safetyDecision: SafetyWords } | undefined> {
+  const investigationId = await deps.getOpenInvestigationId(lotId);
+  const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
+  const investigation = stored && stored.status === 'OPEN' ? stored : undefined;
+  if (!investigation) return undefined;
+  return {
+    containment: containmentFacts(investigation.containment),
+    safetyDecision: safetyFacts(investigation.safetyDecision),
+  };
 }
 
 function containmentLabel(status: ContainmentStatus | undefined): string {

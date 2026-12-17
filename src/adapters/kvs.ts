@@ -1,4 +1,5 @@
 import { kvs, WhereConditions } from '@forge/kvs';
+import { storageProblem } from '../core/storage';
 import type {
   Approval,
   EvidenceItem,
@@ -18,6 +19,12 @@ const PREFIX = 'bs:v1:';
 
 function storageKey(suffix: string): string {
   return `${PREFIX}${suffix}`;
+}
+
+async function putValue(key: string, value: unknown): Promise<void> {
+  const problem = storageProblem(key, value);
+  if (problem) throw new Error(problem);
+  await kvs.set(key, value);
 }
 
 type Row<T> = { key: string; value: T };
@@ -45,12 +52,12 @@ export async function getConfig(): Promise<BsConfig | undefined> {
 }
 
 export async function setConfig(config: BsConfig): Promise<void> {
-  await kvs.set(storageKey('config'), config);
+  await putValue(storageKey('config'), config);
 }
 
 export async function putLot(lot: Lot): Promise<void> {
-  await kvs.set(storageKey(`lot:${lot.lotId}:${lot.revision}`), lot);
-  await kvs.set(storageKey(`lot-head:${lot.lotId}`), lot.revision);
+  await putValue(storageKey(`lot:${lot.lotId}:${lot.revision}`), lot);
+  await putValue(storageKey(`lot-head:${lot.lotId}`), lot.revision);
 }
 
 export async function listCurrentLots(): Promise<Lot[]> {
@@ -67,8 +74,8 @@ export async function listCurrentLots(): Promise<Lot[]> {
 }
 
 export async function putPolicy(policy: Policy): Promise<void> {
-  await kvs.set(storageKey(`policy:${policy.policyId}:${policy.revision}`), policy);
-  await kvs.set(storageKey(`policy-head:${policy.componentFamily}`), {
+  await putValue(storageKey(`policy:${policy.policyId}:${policy.revision}`), policy);
+  await putValue(storageKey(`policy-head:${policy.componentFamily}`), {
     policyId: policy.policyId,
     revision: policy.revision,
   });
@@ -85,7 +92,7 @@ export async function getTicket(issueId: string): Promise<TicketRecord | undefin
 }
 
 export async function putTicket(record: TicketRecord): Promise<void> {
-  await kvs.set(storageKey(`ticket:${record.ticket.issueId}`), record);
+  await putValue(storageKey(`ticket:${record.ticket.issueId}`), record);
 }
 
 export async function listTickets(): Promise<TicketRecord[]> {
@@ -99,7 +106,7 @@ export async function listExtraEvidence(): Promise<EvidenceItem[]> {
 }
 
 export async function putEvidence(item: EvidenceItem): Promise<void> {
-  await kvs.set(storageKey(`evidence:${item.evidenceId}`), item);
+  await putValue(storageKey(`evidence:${item.evidenceId}`), item);
 }
 
 export async function getInvestigation(id: string): Promise<Investigation | undefined> {
@@ -107,7 +114,7 @@ export async function getInvestigation(id: string): Promise<Investigation | unde
 }
 
 export async function putInvestigation(investigation: Investigation): Promise<void> {
-  await kvs.set(storageKey(`investigation:${investigation.investigationId}`), investigation);
+  await putValue(storageKey(`investigation:${investigation.investigationId}`), investigation);
 }
 
 export async function getOpenInvestigationId(lotId: string): Promise<string | undefined> {
@@ -116,7 +123,7 @@ export async function getOpenInvestigationId(lotId: string): Promise<string | un
 }
 
 export async function setOpenInvestigationId(lotId: string, id: string): Promise<void> {
-  await kvs.set(storageKey(`investigation-by-lot:${lotId}`), id);
+  await putValue(storageKey(`investigation-by-lot:${lotId}`), id);
 }
 
 export async function listInvestigations(): Promise<Investigation[]> {
@@ -129,7 +136,7 @@ export async function getProposal(id: string): Promise<Proposal | undefined> {
 }
 
 export async function putProposal(proposal: Proposal): Promise<void> {
-  await kvs.set(storageKey(`proposal:${proposal.proposalId}`), proposal);
+  await putValue(storageKey(`proposal:${proposal.proposalId}`), proposal);
 }
 
 export async function getApproval(proposalId: string): Promise<Approval | undefined> {
@@ -137,12 +144,12 @@ export async function getApproval(proposalId: string): Promise<Approval | undefi
 }
 
 export async function putApproval(approval: Approval): Promise<void> {
-  await kvs.set(storageKey(`approval:${approval.proposalId}`), approval);
+  await putValue(storageKey(`approval:${approval.proposalId}`), approval);
 }
 
 export async function putOutcome(record: OutcomeRecord): Promise<void> {
   const key = storageKey(`outcome:${record.investigationId}:${record.unitId}:${record.recordedAt}`);
-  await kvs.set(key, record);
+  await putValue(key, record);
 }
 
 export async function getDemoRun(): Promise<DemoRunRecord | undefined> {
@@ -150,7 +157,7 @@ export async function getDemoRun(): Promise<DemoRunRecord | undefined> {
 }
 
 export async function putDemoRun(record: DemoRunRecord): Promise<void> {
-  await kvs.set(storageKey('demo-run'), record);
+  await putValue(storageKey('demo-run'), record);
 }
 
 export async function getProvision(): Promise<ProvisionRecord | undefined> {
@@ -158,7 +165,7 @@ export async function getProvision(): Promise<ProvisionRecord | undefined> {
 }
 
 export async function putProvision(record: ProvisionRecord): Promise<void> {
-  await kvs.set(storageKey('provision'), record);
+  await putValue(storageKey('provision'), record);
 }
 
 export async function deleteTicket(issueId: string): Promise<void> {

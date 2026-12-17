@@ -129,6 +129,24 @@ export function siblingLots(world: World, lot: Lot): NonNullable<PlanInput['sibl
   return siblings;
 }
 
+/** Lot of a request, when the batch or the serial resolved one. */
+export function lotIdForIssue(world: World, issueId: string): string | undefined {
+  const owned = world.units.find((unit) => unit.issueIds.includes(issueId));
+  if (owned && owned.lot.status === 'RESOLVED') return owned.lot.lotId;
+  return world.unresolved.find((item) => item.issueId === issueId)?.lotId;
+}
+
+/** True when `issueId` is a request in the investigation's lot, or the investigation or safety issue. */
+export function issueBelongsToInvestigation(
+  world: World,
+  investigation: { lotId: string; investigationIssueId?: string; safetyIssueId?: string },
+  issueId: string,
+): boolean {
+  if (!issueId) return false;
+  if (investigation.investigationIssueId === issueId || investigation.safetyIssueId === issueId) return true;
+  return lotIdForIssue(world, issueId) === investigation.lotId;
+}
+
 /** True when the caller can see every issue on units whose lot resolved to `lotId`. */
 export async function seesEveryUnitIssue(
   deps: Pick<AppDeps, 'visibleIssueIds'>,
@@ -218,7 +236,12 @@ export async function recompute(
     const owner = randomUUID();
     let locked = false;
     try {
-      const got = await deps.acquireLock(storedInv.investigationId, owner, opts.nowMs);
+      // The schedule runs up to the deadline. A 60s lock taken from the call-start clock
+      // expires while this pass is still writing, and the issue trigger can take over.
+      const lockAt = deps.nowMs();
+      const remainingSec = Math.ceil((opts.deadlineMs - lockAt) / 1000);
+      const ttlSec = Math.max(60, remainingSec + 30);
+      const got = await deps.acquireLock(storedInv.investigationId, owner, lockAt, ttlSec);
       if (got === 'BUSY') {
         const current = await deps.getInvestigation(storedInv.investigationId) ?? storedInv;
         const ledger = await deps.listLedger(current.investigationId);

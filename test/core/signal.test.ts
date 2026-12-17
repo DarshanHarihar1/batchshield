@@ -120,6 +120,19 @@ describe('signal', () => {
     expect(few.status).toBe('NORMAL');
   });
 
+  it('treats a binary 3× as suspected when the division lands just under 3', () => {
+    const units = Array.from({ length: 165 }, (_, index) => counted(`n${index}`, -1));
+    const edge = computeSignal(
+      lot({ shippedUnits: 50, baselineRatePerWindow: 1.1, windowDays: 30, shipStart: at(-30) }),
+      units,
+      T,
+    );
+    expect(edge.n).toBe(165);
+    expect(edge.expectedCount).toBeCloseTo(55, 8);
+    expect(edge.status).toBe('SUSPECTED');
+    expect(edge.multiplier).toBeGreaterThanOrEqual(3);
+  });
+
   it('counts fault matches that are confirmed or unconfirmed, and all-rule units with no fault', () => {
     const units = [
       counted('confirmed', -5, { effectiveEvidence: effects({ FAULT_CODE: { status: 'CONFIRMED', value: 'E-RLY-07' } }) }),

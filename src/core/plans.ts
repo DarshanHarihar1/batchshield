@@ -184,7 +184,7 @@ export function planInvestigation(input: PlanInput): PlanResult {
   const decisionById = indexBy(decisions, decision => decision.unitId);
   const unitById = indexBy(units, unit => unit.unitId);
   const ledgerByAction = latestLedger(ledger);
-  const perUnitCents = lot.unitReplacementCents - lot.fieldKitCents;
+  const perUnitCents = Math.round(lot.unitReplacementCents - lot.fieldKitCents);
   const inLot = units
     .filter(unit => unit.lot.status === 'RESOLVED' && unit.lot.lotId === investigation.lotId)
     .slice()
@@ -387,7 +387,10 @@ export function planInvestigation(input: PlanInput): PlanResult {
     appliedCents: sumCents(records.filter(
       record => guidanceView[record.unitId] === 'ACTIVE' && outcomeByUnit[record.unitId] !== 'NO_TROUBLE_FOUND',
     )),
-    underReviewCents: sumCents(records.filter(record => guidanceView[record.unitId] === 'UNDER_REVIEW')),
+    underReviewCents: sumCents(records.filter(record =>
+      guidanceView[record.unitId] === 'UNDER_REVIEW'
+      && !decisionById.get(record.unitId)?.reasonCodes.includes('OUT_OF_WARRANTY'),
+    )),
     withdrawnCents:
       sumCents(records.filter(record => guidanceView[record.unitId] === 'WITHDRAWN')) +
       sumCents(investigation.guidanceHistory),
@@ -739,8 +742,9 @@ function compareIssueId(a: string, b: string): number {
 }
 
 export function formatGrouped(cents: number): string {
-  const sign = cents < 0 ? '-' : '';
-  const abs = Math.abs(Math.trunc(cents));
+  const rounded = Math.round(Number.isFinite(cents) ? cents : 0);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
   const dollars = Math.floor(abs / 100);
   const rem = abs % 100;
   const grouped = dollars.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');

@@ -3,6 +3,8 @@ import { EVIDENCE_LABEL, type ChaseFacts, type UntrustedExtraction } from '../co
 
 // 5.5 models reject temperature and top_p. Leave both off every chat() call.
 const SERIAL_RE = /^[A-Z0-9-]{4,40}$/;
+const BATCH_RE = /^[A-Z0-9-]{2,40}$/;
+const MODEL_TIMEOUT_MS = 8_000;
 
 export type FaultCodeOption = { code: string; label?: string };
 
@@ -100,12 +102,32 @@ function factsParameters(faultCodes: FaultCodeOption[]): Record<string, unknown>
   };
 }
 
+function token(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  // A phrase is customer prose, not a serial or a lot id. Do not glue the words together.
+  if (trimmed.length === 0 || /\s/.test(trimmed)) return '';
+  return trimmed.toUpperCase();
+}
+
 function validateFacts(raw: Record<string, unknown>, faultCodes: FaultCodeOption[]): UntrustedExtraction {
   const allowed = new Set(faultCodes.map((entry) => entry.code));
-  const serial = typeof raw.serial === 'string' && SERIAL_RE.test(raw.serial) ? raw.serial : null;
-  const batch = typeof raw.batch === 'string' ? raw.batch : null;
+  const serialToken = token(raw.serial);
+  const batchToken = token(raw.batch);
+  const serial = SERIAL_RE.test(serialToken) ? serialToken : null;
+  const batch = BATCH_RE.test(batchToken) ? batchToken : null;
   const faultCode = typeof raw.faultCode === 'string' && allowed.has(raw.faultCode) ? raw.faultCode : null;
   return { serial, batch, faultCode };
+}
+
+function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
 }
 
 /** One short call. A timeout or any failure means the model is not reachable. */
@@ -133,13 +155,14 @@ export async function pingLlm(timeoutMs = 2500): Promise<boolean> {
 export async function gapFill(
   text: { summary?: string; description?: string } | null | undefined,
   faultCodes: FaultCodeOption[],
+  timeoutMs = MODEL_TIMEOUT_MS,
 ): Promise<GapFillResult> {
   const started = Date.now();
   const summary = text && typeof text.summary === 'string' ? text.summary : '';
   const description = text && typeof text.description === 'string' ? text.description : '';
   const codes = Array.isArray(faultCodes) ? faultCodes : [];
   try {
-    const response = await chat({
+    const response = await withTimeout(chat({
       model: 'claude-haiku-5-5',
       max_completion_tokens: 400,
       messages: [
@@ -163,7 +186,7 @@ export async function gapFill(
         },
       ],
       tool_choice: { type: 'function', function: { name: 'record_rma_facts' } },
-    });
+    }), timeoutMs);
     const parsed = toolArguments(response);
     if ('error' in parsed) {
       return { ok: false, error: parsed.error, ms: Date.now() - started };
@@ -190,11 +213,11 @@ function factsOnly(facts: unknown): unknown {
   return copy;
 }
 
-export async function evidenceRequestWording(facts: ChaseFacts): Promise<BriefResult> {
+export async function evidenceRequestWording(facts: ChaseFacts, timeoutMs = MODEL_TIMEOUT_MS): Promise<BriefResult> {
   const started = Date.now();
   const ask = facts.ask.map((key) => EVIDENCE_LABEL[key]);
   try {
-    const response = await chat({
+    const response = await withTimeout(chat({
       model: 'claude-haiku-5-5',
       max_completion_tokens: 400,
       messages: [
@@ -207,7 +230,7 @@ export async function evidenceRequestWording(facts: ChaseFacts): Promise<BriefRe
           content: JSON.stringify({ product: facts.product, serial: facts.serial || null, ask }),
         },
       ],
-    });
+    }), timeoutMs);
     return {
       ok: true,
       text: messageText(response),
@@ -219,10 +242,10 @@ export async function evidenceRequestWording(facts: ChaseFacts): Promise<BriefRe
   }
 }
 
-export async function briefWording(facts: unknown): Promise<BriefResult> {
+export async function briefWording(facts: unknown, timeoutMs = MODEL_TIMEOUT_MS): Promise<BriefResult> {
   const started = Date.now();
   try {
-    const response = await chat({
+    const response = await withTimeout(chat({
       model: 'claude-sonnet-5-5',
       max_completion_tokens: 300,
       messages: [
@@ -235,7 +258,7 @@ export async function briefWording(facts: unknown): Promise<BriefResult> {
           content: JSON.stringify(factsOnly(facts)),
         },
       ],
-    });
+    }), timeoutMs);
     return {
       ok: true,
       text: messageText(response),

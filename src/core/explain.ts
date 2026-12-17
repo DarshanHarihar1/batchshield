@@ -6,6 +6,7 @@ import type {
   Id,
   Lot,
   Policy,
+  EvidenceSource,
   ReasonCode,
   Unit,
   UnitDecision,
@@ -20,12 +21,39 @@ export const EVIDENCE_LABEL: Record<EvidenceKey, string> = {
   REPLACEMENT_SHIPPED: 'replacement already shipped check',
 };
 
-const STATE_TEXT: Record<UnitState, string> = {
+export const STATE_TEXT: Record<UnitState, string> = {
   ELIGIBLE: 'eligible for field repair',
   EXCLUDED: 'excluded from kit routing (stays in safety scope)',
   NOT_COVERED: 'not covered',
   NEEDS_EVIDENCE: 'needs evidence',
 };
+
+export const SOURCE_TEXT: Record<EvidenceSource, string> = {
+  REQUEST_FORM: 'request form',
+  CUSTOMER_TEXT: 'customer text',
+  DEVICE_LOG: 'device log',
+  AGENT_CONFIRMED: 'agent confirmed',
+  TECH_INSPECTION: 'tech inspection',
+};
+
+const EVIDENCE_STATUS_TEXT = {
+  CONFIRMED: 'confirmed',
+  UNCONFIRMED: 'unconfirmed',
+  MISSING: 'missing',
+  CONFLICT: 'conflict',
+} as const;
+
+/** Plain words for an evidence status. Unknown values stay words, never the raw code. */
+export function evidenceStatusText(status: string): string {
+  if (status in EVIDENCE_STATUS_TEXT) return EVIDENCE_STATUS_TEXT[status as keyof typeof EVIDENCE_STATUS_TEXT];
+  return 'unknown';
+}
+
+/** Plain words for an evidence source. Unknown values stay words, never the raw code. */
+export function evidenceSourceText(source: string): string {
+  if (source in SOURCE_TEXT) return SOURCE_TEXT[source as keyof typeof SOURCE_TEXT];
+  return 'other';
+}
 
 const RULE_TEXT: Record<ReasonCode, string> = {
   CONFLICT: 'confirmed values disagree',

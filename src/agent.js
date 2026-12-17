@@ -1,4 +1,4 @@
-import { actionInputFrom, draftEvidenceRequest, explainUnits, resolveAgentRequest, updateSafetyBrief } from './application/agent';
+import { actionInputFrom, draftEvidenceRequest, explainUnits, resolveAgentRequest, unitsExplained, updateSafetyBrief } from './application/agent';
 import { lotStatus as readLotStatus } from './application/lot-status';
 import { briefWording, evidenceRequestWording } from './adapters/llm';
 import { buildDeps } from './wiring';
@@ -27,7 +27,7 @@ function said(result, ok) {
 export async function explainUnit(payload, context) {
   const { deps, resolved } = await resolvedRequest(payload, context);
   if (!resolved.ok) return said(resolved, () => '');
-  return said(await explainUnits(resolved.request, deps), r => `${r.units.length} unit(s) explained.`);
+  return said(await explainUnits(resolved.request, deps), r => unitsExplained(r.units.length));
 }
 
 export async function draftEvidence(payload, context) {

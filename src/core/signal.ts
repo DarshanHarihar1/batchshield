@@ -7,7 +7,7 @@ export function computeSignal(lot: Lot, units: readonly Unit[], now: ISODateTime
   const exposure = exposureDaysAt(lot, now);
   const expected = insufficientReason ? null : expectedCountAt(lot, now);
   const counted = countedUnits(lot, units, now);
-  const multiplier = expected !== null && expected > 0 ? counted.length / expected : null;
+  const multiplier = expected !== null && expected > 0 ? stableRatio(counted.length, expected) : null;
   const status: SignalCalculation['status'] = insufficientReason
     ? 'INSUFFICIENT_DATA'
     : counted.length >= 3 && multiplier !== null && multiplier >= 3
@@ -19,7 +19,7 @@ export function computeSignal(lot: Lot, units: readonly Unit[], now: ISODateTime
     const unit = counted[k - 1];
     if (!unit) break;
     const expectedAt = expectedCountAt(lot, unit.observedAt);
-    if (expectedAt !== null && expectedAt > 0 && k / expectedAt >= 3) {
+    if (expectedAt !== null && expectedAt > 0 && stableRatio(k, expectedAt) >= 3) {
       thresholdCrossedAt = unit.observedAt;
       break;
     }
@@ -87,6 +87,18 @@ function matchesRule(lot: Lot, unit: Unit): boolean {
   const fault = unit.effectiveEvidence.find(item => item.key === 'FAULT_CODE');
   if (!fault || (fault.status !== 'CONFIRMED' && fault.status !== 'UNCONFIRMED')) return false;
   return typeof fault.value === 'string' && lot.countRule.faultCodes.includes(fault.value);
+}
+
+/**
+ * (shipped * rate * exposure) / window is not always exact.
+ * 165 / 55.00000000000001 is 2.9999999999999996, which is a 3× rate.
+ * Snap only when the ratio is already within a billionth of an integer.
+ */
+function stableRatio(count: number, expected: number): number {
+  const raw = count / expected;
+  const nearest = Math.round(raw);
+  if (nearest > 0 && Math.abs(raw - nearest) <= 1e-9 * nearest) return nearest;
+  return raw;
 }
 
 function expectedCountAt(lot: Lot, at: ISODateTime): number | null {

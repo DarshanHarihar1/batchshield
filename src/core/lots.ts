@@ -1,3 +1,5 @@
+import { strictIso } from './normalize';
+import { storageProblem } from './storage';
 import type { Lot, LotResolution } from './types';
 
 export function resolveLot(input: { batch?: string; serial?: string }, lots: readonly Lot[]): LotResolution {
@@ -58,7 +60,14 @@ export function validateLots(lots: readonly Lot[]): { ok: true } | { ok: false; 
     if (!(typeof lot.windowDays === 'number' && Number.isFinite(lot.windowDays) && lot.windowDays > 0)) {
       errors.push(`lot ${lot.lotId} windowDays must be > 0`);
     }
-    if (!Number.isFinite(Date.parse(lot.shipStart))) errors.push(`lot ${lot.lotId} shipStart is unparsable`);
+    if (!strictIso(lot.shipStart)) errors.push(`lot ${lot.lotId} shipStart is unparsable`);
+    if (lot.shipEnd !== undefined && !strictIso(lot.shipEnd)) errors.push(`lot ${lot.lotId} shipEnd is unparsable`);
+    if (!strictIso(lot.effectiveDate)) errors.push(`lot ${lot.lotId} effectiveDate is unparsable`);
+    const lotKey = `bs:v1:lot:${lot.lotId}:${lot.revision}`;
+    const headKey = `bs:v1:lot-head:${lot.lotId}`;
+    if (storageProblem(lotKey, lot) || storageProblem(headKey, lot.revision)) {
+      errors.push(`lot ${lot.lotId} cannot be stored`);
+    }
   }
   for (let i = 0; i < lots.length; i++) {
     for (let j = i + 1; j < lots.length; j++) {

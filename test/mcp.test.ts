@@ -121,7 +121,7 @@ describe('lot status', () => {
     expect(full.lots.map((lot) => lot.lotId)).toEqual(['B26-09']);
     const lot = fullLot(full.lots, 'B26-09');
     expect(lot.product).toBe('VoltHome Charger Gen-3');
-    expect(lot.status).toBe('SUSPECTED');
+    expect(lot.status).toBe('suspected');
     expect(lot.unitsCounted).toBe(5);
     expect(lot.shippedUnits).toBe(120);
     expect(lot.expectedCount).toBeCloseTo(0.6);
@@ -129,7 +129,7 @@ describe('lot status', () => {
     expect(lot.investigationKey).toBe(inv.investigationIssueKey);
     expect(lot.counts).toEqual({ eligible: 3, excluded: 1, needsEvidence: 1, notCovered: 0 });
     expect(lot.needsEvidence).toEqual([{ serial: S('00418'), missing: ['installer certificate'] }]);
-    expect(lot.proposalStatus).toBe('PENDING');
+    expect(lot.proposalStatus).toBe('Awaiting approval');
     expect(lot.money).toEqual({ proposed: '$3,330', applied: '$0', underReview: '$0', realisedEstimate: '$0' });
 
     h.hidden.add('20005');

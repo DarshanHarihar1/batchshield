@@ -251,9 +251,9 @@ describe('investigation panel view', () => {
     expect(JSON.stringify(partial.containment)).not.toContain('acct-owner');
 
     // Without a stored name the role is shown.
+    h.hidden.delete('20005');
     h.deps.displayName = async () => { throw new Error('down'); };
     expect(await setContainment({ status: 'INSPECT_BEFORE_USE' }, '20001', 'acct-owner', h.deps)).toEqual({ ok: true });
-    h.hidden.delete('20005');
     expect(investigationView(await panelView('20001', 'acct-owner', h.deps)).containment.setByLabel).toBe('the investigation owner');
   });
 });

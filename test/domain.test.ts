@@ -5,7 +5,7 @@ import { confirmEvidence } from '../src/application/confirm';
 import { setContainment, setSafetyDecision } from '../src/application/containment';
 import type { AppDeps } from '../src/application/deps';
 import { buildDemoSeed } from '../src/application/demo-seed';
-import { lotStatus, type LotStatusLot } from '../src/application/lot-status';
+import { lotStatus } from '../src/application/lot-status';
 import { approverCommentDoc } from '../src/application/notify';
 import { recordOutcome } from '../src/application/outcome';
 import { recompute, type Snapshot } from '../src/application/recompute';
@@ -24,10 +24,10 @@ async function recomputeNow(deps: AppDeps): Promise<Snapshot> {
   return recompute(deps, { nowMs, runAutomatic: true, deadlineMs: nowMs + 50_000 });
 }
 
-function fullLot(lots: readonly LotStatusLot[], lotId: string) {
+function fullLot<T extends { lotId: string }>(lots: readonly T[], lotId: string): Exclude<T, { partial: true }> {
   const lot = lots.find((item) => item.lotId === lotId);
   if (!lot || !('product' in lot)) throw new Error(`expected a full row for ${lotId}`);
-  return lot;
+  return lot as unknown as Exclude<T, { partial: true }>;
 }
 
 function investigationView(view: PanelView) {
@@ -339,8 +339,8 @@ describe('warranty and no trouble found', () => {
     }, h.deps);
     expect(explained.ok).toBe(true);
     if (!explained.ok) return;
-    expect(explained.units[0]?.explanation.rules).toContainEqual({ code: 'OUT_OF_WARRANTY', text: 'out of warranty' });
-    expect(explained.units[0]?.explanation.state).toBe('NOT_COVERED');
+    expect(explained.units[0]?.explanation.rules).toContain('out of warranty');
+    expect(explained.units[0]?.explanation.state).toBe('not covered');
 
     const row = fullLot((await lotStatus({ lotId: LOT_ID }, h.deps)).lots, LOT_ID);
     expect(row.unitsCounted).toBe(5);
