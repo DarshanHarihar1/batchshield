@@ -1,5 +1,9 @@
-# ponytail: day-1 spike manifest (S1a, S5, S7, S9). Grows into PLAN.md §13; keys already match the final ones.
+# ponytail: day-1 spike manifest (S1a, S3, S5, S7, S8, S9). Grows into PLAN.md §13; keys already match the final ones.
 modules:
+  llm:
+    - key: bs-llm
+      model:
+        - claude
   rovo:agent:
     - key: bs-agent
       name: BatchShield
