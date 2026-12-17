@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button,
+  Code,
   DynamicTable,
   Heading,
   SectionMessage,
@@ -16,6 +17,9 @@ const App = () => {
   const [rows, setRows] = useState(null);
   const [lockError, setLockError] = useState('');
   const [running, setRunning] = useState(false);
+  const [s8, setS8] = useState(null);
+  const [s8Error, setS8Error] = useState('');
+  const [s8Running, setS8Running] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +63,21 @@ const App = () => {
     }
   };
 
+  const runS8 = async () => {
+    setS8Running(true);
+    setS8Error('');
+    try {
+      setS8(await invoke('s8Check'));
+    } catch (error) {
+      setS8Error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setS8Running(false);
+    }
+  };
+
+  const userSees = s8 && Array.isArray(s8.userSees) ? s8.userSees.length : 0;
+  const appSees = s8 && Array.isArray(s8.appSees) ? s8.appSees.length : 0;
+
   const lastNote = !info?.lastNote
     ? 'none'
     : `${info.lastNote.commentId ?? JSON.stringify(info.lastNote)} at ${info.lastNote.at ?? ''}`.trim();
@@ -80,6 +99,16 @@ const App = () => {
         </SectionMessage>
       ) : null}
       <Button isDisabled={running} onClick={runLock}>Run lock test (S9)</Button>
+      <Button isDisabled={s8Running} onClick={runS8}>S8 check</Button>
+      {s8Error ? (
+        <SectionMessage appearance="error" title="S8 check failed">
+          <Text>{s8Error}</Text>
+        </SectionMessage>
+      ) : null}
+      {s8 ? <Code>{JSON.stringify(s8, null, 2)}</Code> : null}
+      {s8 ? (
+        <Text>{`Partial view: ${userSees} of ${appSees} linked investigation issues visible`}</Text>
+      ) : null}
       {lockError ? (
         <SectionMessage appearance="error" title="Lock test failed">
           <Text>{lockError}</Text>
