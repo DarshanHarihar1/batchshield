@@ -24,6 +24,18 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function provisionAppearance(status) {
+  if (status === 'done') return 'success';
+  if (status === 'failed') return 'removed';
+  return 'inprogress';
+}
+
+function provisionLabel(status) {
+  if (status === 'done') return 'Done';
+  if (status === 'failed') return 'Failed';
+  return 'Pending';
+}
+
 const App = () => {
   const [projectKey, setProjectKey] = useState('RMA');
   const [investigationProjectKey, setInvestigationProjectKey] = useState('BSI');
@@ -46,6 +58,8 @@ const App = () => {
   const [safetyReviewKey, setSafetyReviewKey] = useState('');
   const [unresolved, setUnresolved] = useState([]);
   const [advanced, setAdvanced] = useState(null);
+  const [provisionSteps, setProvisionSteps] = useState([]);
+  const [provisionError, setProvisionError] = useState('');
 
   const refreshLists = async (keys) => {
     const project = keys && keys.projectKey ? keys.projectKey : projectKey;
@@ -107,6 +121,39 @@ const App = () => {
       setBusy(false);
     }
   };
+
+  const provision = () => run(async () => {
+    setProvisionError('');
+    let last = '';
+    for (let i = 0; i < 40; i++) {
+      let result;
+      try {
+        result = await invoke('bsProvision', { projectKey, investigationProjectKey });
+      } catch (error) {
+        setProvisionError(errorText(error));
+        return;
+      }
+      const steps = result && Array.isArray(result.steps) ? result.steps : [];
+      setProvisionSteps(steps);
+      const failed = steps.find((step) => step && step.status === 'failed');
+      if (failed) {
+        setProvisionError(typeof failed.detail === 'string' ? failed.detail : 'Provision failed');
+        await refreshLists();
+        return;
+      }
+      if (result && result.done) {
+        await refreshLists();
+        return;
+      }
+      const stamp = steps.map((step) => `${step && step.id}:${step && step.status}:${step && step.detail}`).join('|');
+      if (stamp === last) {
+        setProvisionError('Provision made no progress. Run Provision again.');
+        return;
+      }
+      last = stamp;
+    }
+    setProvisionError('Provision is still in progress. Run Provision again.');
+  });
 
   const configure = () => run(async () => {
     setStatus('Configuring…');
@@ -247,13 +294,19 @@ const App = () => {
       {busy ? <Text>Working…</Text> : null}
       {status ? <Text>{status}</Text> : null}
 
-      <Heading as="h2">Projects</Heading>
+      <Heading as="h2">Provision</Heading>
       <Label labelFor="bs-project-key">Project key</Label>
       <Textfield id="bs-project-key" value={projectKey} onChange={(event) => setProjectKey(readField(event))} />
       <Label labelFor="bs-inv-key">Investigation project key</Label>
       <Textfield id="bs-inv-key" value={investigationProjectKey} onChange={(event) => setInvestigationProjectKey(readField(event))} />
-      <Button isDisabled={busy} onClick={configure}>Configure</Button>
-      <Button isDisabled={busy} onClick={createForm}>Create intake form</Button>
+      <Button isDisabled={busy} onClick={provision}>Provision</Button>
+      {provisionSteps.map((step) => (
+        <Inline key={step.id} space="space.100" alignBlock="center">
+          <Lozenge appearance={provisionAppearance(step.status)}>{provisionLabel(step.status)}</Lozenge>
+          <Text>{typeof step.detail === 'string' ? step.detail : ''}</Text>
+        </Inline>
+      ))}
+      {provisionError ? <Text>{provisionError}</Text> : null}
 
       <Heading as="h2">Readiness</Heading>
       <Button isDisabled={busy} onClick={() => run(async () => {
@@ -320,6 +373,8 @@ const App = () => {
       ))}
 
       <Heading as="h2">Advanced</Heading>
+      <Button isDisabled={busy} onClick={configure}>Configure</Button>
+      <Button isDisabled={busy} onClick={createForm}>Create intake form</Button>
       <Button isDisabled={busy} onClick={reingest}>Re-ingest all</Button>
       <Button isDisabled={busy} onClick={showState}>Show state</Button>
       {advanced !== null ? <Code>{JSON.stringify(advanced, null, 2) ?? ''}</Code> : null}

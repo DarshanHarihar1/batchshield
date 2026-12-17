@@ -22,6 +22,7 @@ import { buildDemoSeed } from './application/demo-seed';
 import { importLots } from './application/lots-import';
 import { savePolicy } from './application/policy-edit';
 import { ingestTicket } from './application/ingest-ticket';
+import { advanceProvision } from './application/provision';
 import { loadReadiness } from './application/readiness';
 import { recompute } from './application/recompute';
 import { ensureSignalFilter } from './application/signal-filter';
@@ -29,7 +30,7 @@ import { listUnresolved } from './application/unresolved';
 import { panelView } from './application/viewer';
 import { intakeDeps } from './triggers';
 import { provisionIntakeForm } from './setup/intake-form';
-import { buildDemoDeps, buildDeps, readinessDeps, signalFilterDeps } from './wiring';
+import { buildDemoDeps, buildDeps, provisionDeps, readinessDeps, signalFilterDeps } from './wiring';
 
 const resolver = new Resolver();
 
@@ -123,6 +124,21 @@ setupOnly('bsProvisionIntake', async ({ payload }) => {
   return { requestType: { id: pick.id, name: pick.name }, ...result };
 });
 
+const DEMO_BUDGET_MS = 20_000;
+
+setupOnly('bsProvision', async ({ payload, context }) => {
+  const started = Date.now();
+  const body = payloadOf(payload);
+  const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
+  const rawInv = typeof body.investigationProjectKey === 'string' ? body.investigationProjectKey.trim() : '';
+  return advanceProvision({
+    accountId: accountIdFrom(context),
+    projectKey,
+    investigationProjectKey: rawInv || 'BSI',
+    deadlineMs: started + DEMO_BUDGET_MS,
+  }, provisionDeps());
+});
+
 setupOnly('bsConfigure', async ({ payload }) => {
   const body = payloadOf(payload);
   const rawKey = typeof body.projectKey === 'string' ? body.projectKey.trim() : '';
@@ -155,8 +171,6 @@ setupOnly('bsConfigure', async ({ payload }) => {
     ...(filterError ? { filterError } : {}),
   };
 });
-
-const DEMO_BUDGET_MS = 20_000;
 
 setupOnly('bsReadiness', async ({ payload, context }) => {
   const body = payloadOf(payload);

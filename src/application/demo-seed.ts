@@ -12,6 +12,16 @@ const DAY_MS = 86_400_000;
 
 export const DEMO_SIGNAL_LOT = 'B26-09';
 export const RMA_REQUEST_TYPE_NAME = 'Return Merchandise Authorization';
+export const EU_PROJECT_KEY = 'RMAEU';
+export const EU_PROJECT_NAME = 'RMA-EU Returns';
+
+/** A non-subtask whose name says request, otherwise the first non-subtask. */
+export function pickRequestIssueType(
+  types: readonly { id: string; name: string; subtask: boolean }[],
+): { id: string; name: string } | undefined {
+  const base = types.filter((type) => !type.subtask);
+  return base.find((type) => /request/i.test(type.name)) ?? base[0];
+}
 
 function shift(iso: string, days: number): string {
   const ms = Date.parse(iso);
@@ -33,7 +43,7 @@ export type DemoRequest = {
   installer?: 'Yes' | 'No' | 'Unknown';
 };
 
-/** The eight demo requests. Request 6 repeats 00412 with different case and spacing. Request 8 has no serial. */
+/** The eight demo requests. Requests 2 and 3 (00415 and 00417) are created in RMA-EU. Request 6 repeats 00412 with different case and spacing. Request 8 has no serial. */
 export const DEMO_REQUESTS: DemoRequest[] = [
   { n: 1, dayOffset: -19, serial: 'VH3-B2609-00412', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
   { n: 2, dayOffset: -14, serial: 'VH3-B2609-00415', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
@@ -78,6 +88,12 @@ export function demoConfirmationSource(key: EvidenceKey): EvidenceSource {
 
 export function demoMarker(runId: string, n: number): string {
   return `[BS-DEMO:${runId}:${n}]`;
+}
+
+/** Requests 2 and 3 go to the RMA-EU desk. Every other demo request stays in the main project. */
+export function demoRequestProjectKey(spec: DemoRequest, projectKey: string): string {
+  if (spec.n === 2 || spec.n === 3) return EU_PROJECT_KEY;
+  return projectKey;
 }
 
 function lot(now: string, accountId: string, over: Partial<Lot>): Lot {

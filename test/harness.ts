@@ -21,6 +21,7 @@ import {
 } from './core/fixture';
 import type { BsConfig } from '../src/application/config';
 import type { DemoRunDeps, DemoRunRecord } from '../src/application/demo-run';
+import { EU_PROJECT_KEY } from '../src/application/demo-seed';
 import type { AppDeps } from '../src/application/deps';
 import { ingestTicket, type TicketRecord } from '../src/application/ingest-ticket';
 
@@ -61,8 +62,11 @@ function copyProposal(proposal: Proposal): Proposal {
   };
 }
 
-export function harness(options?: { seeded?: boolean }) {
+export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
   const seeded = options?.seeded !== false;
+  const euProjectId = 'p-rmaeu';
+  let euExists = options?.rmaeuExists === true;
+  const deletedProjects: string[] = [];
   let now = Date.parse(T);
   let seq = 0;
   const tickets = new Map<string, TicketRecord>();
@@ -279,6 +283,7 @@ export function harness(options?: { seeded?: boolean }) {
         readIssue: async (id) => {
           const found = customers.find((request) => request.id === id);
           if (!found) return null;
+          const issueProjectId = found.projectKey === EU_PROJECT_KEY ? euProjectId : projectId;
           return {
             id: found.id,
             key: found.key,
@@ -286,7 +291,7 @@ export function harness(options?: { seeded?: boolean }) {
               summary: found.summary,
               description: found.description,
               created: found.created,
-              project: { id: projectId, key: found.projectKey },
+              project: { id: issueProjectId, key: found.projectKey },
               ...found.fields,
             },
           };
@@ -300,6 +305,17 @@ export function harness(options?: { seeded?: boolean }) {
       });
     },
     serviceDesk: async () => ({ serviceDeskId: '1', requestTypeId: '42' }),
+    prepareEuDesk: async () => {
+      const created = !euExists;
+      euExists = true;
+      return { projectId: euProjectId, created };
+    },
+    addFieldsToScreens: async () => {},
+    ensureRequestType: async () => {},
+    deleteProject: async (key) => {
+      deletedProjects.push(key);
+      if (key === EU_PROJECT_KEY) euExists = false;
+    },
   };
 
   return {
@@ -307,6 +323,7 @@ export function harness(options?: { seeded?: boolean }) {
     demo,
     customers,
     deleted,
+    deletedProjects,
     issues,
     comments,
     links,

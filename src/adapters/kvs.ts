@@ -11,6 +11,7 @@ import type {
 import type { BsConfig } from '../application/config';
 import type { DemoRunRecord } from '../application/demo-run';
 import type { TicketRecord } from '../application/ingest-ticket';
+import type { ProvisionRecord } from '../application/provision';
 
 // Every app key starts with this. Bump the version segment if the shape changes.
 const PREFIX = 'bs:v1:';
@@ -150,6 +151,14 @@ export async function getDemoRun(): Promise<DemoRunRecord | undefined> {
 
 export async function putDemoRun(record: DemoRunRecord): Promise<void> {
   await kvs.set(storageKey('demo-run'), record);
+}
+
+export async function getProvision(): Promise<ProvisionRecord | undefined> {
+  return kvs.get<ProvisionRecord>(storageKey('provision'));
+}
+
+export async function putProvision(record: ProvisionRecord): Promise<void> {
+  await kvs.set(storageKey('provision'), record);
 }
 
 export async function deleteTicket(issueId: string): Promise<void> {

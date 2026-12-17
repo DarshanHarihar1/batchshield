@@ -1,7 +1,8 @@
 import api, { route } from '@forge/api';
 import type { AsWho } from '../application/deps';
 import type { CustomerRequestDraft } from '../application/demo-run';
-import { RMA_REQUEST_TYPE_NAME } from '../application/demo-seed';
+import { RMA_REQUEST_TYPE_NAME, pickRequestIssueType } from '../application/demo-seed';
+import type { PermissionGrant } from '../application/provision';
 import type { RequestTypeInfo } from '../application/readiness';
 import type { SavedFilter } from '../application/signal-filter';
 import { INTAKE_FORM_NAME } from '../setup/intake-form';
@@ -54,12 +55,19 @@ function client(as: AsWho) {
   return as === 'app' ? api.asApp() : api.asUser();
 }
 
-async function call(as: AsWho, method: string, path: RoutePath, payload?: unknown): Promise<{ status: number; body: unknown }> {
+async function call(
+  as: AsWho,
+  method: string,
+  path: RoutePath,
+  payload?: unknown,
+  headers?: Record<string, string>,
+): Promise<{ status: number; body: unknown }> {
   const response = await client(as).requestJira(path, {
     method,
     headers: {
       Accept: 'application/json',
       ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
     },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   });
@@ -197,8 +205,13 @@ function screenIdsOf(body: unknown): string[] {
   return ids;
 }
 
-/** Field ids on the project screens. Null when the screens could not be read. */
-export async function fieldsOnScreens(projectKey: string): Promise<string[] | null> {
+type ProjectScreen = {
+  screenId: string;
+  tabs: { id: string; fieldIds: string[] }[];
+};
+
+/** Screens used by the project, with the fields on each tab. Null when the walk could not be read. */
+async function loadProjectScreens(projectKey: string): Promise<ProjectScreen[] | null> {
   try {
     const project = await call('user', 'GET', route`/rest/api/3/project/${projectKey}`);
     if (!ok(project.status) || !isRecord(project.body)) return null;
@@ -223,29 +236,68 @@ export async function fieldsOnScreens(projectKey: string): Promise<string[] | nu
       if (!ok(schemeBody.status)) return null;
       for (const screenId of screenIdsOf(schemeBody.body)) screenIds.add(screenId);
     }
-    if (screenIds.size === 0 || screenIds.size > 8) return null;
-    const fields = new Set<string>();
+    if (screenIds.size === 0) return null;
+    const screens: ProjectScreen[] = [];
     for (const screenId of screenIds) {
       const tabs = await call('user', 'GET', route`/rest/api/3/screens/${screenId}/tabs`);
       if (!ok(tabs.status) || !Array.isArray(tabs.body)) return null;
-      if (tabs.body.length > 8) return null;
+      const parsed: ProjectScreen['tabs'] = [];
       for (const tab of tabs.body) {
         if (!isRecord(tab)) continue;
         const tabId = idOf(tab.id);
         if (!tabId) continue;
         const tabFields = await call('user', 'GET', route`/rest/api/3/screens/${screenId}/tabs/${tabId}/fields`);
         if (!ok(tabFields.status) || !Array.isArray(tabFields.body)) return null;
+        const fieldIds: string[] = [];
         for (const field of tabFields.body) {
           if (!isRecord(field)) continue;
           const fieldId = idOf(field.id);
-          if (fieldId) fields.add(fieldId);
+          if (fieldId) fieldIds.push(fieldId);
         }
+        parsed.push({ id: tabId, fieldIds });
       }
+      screens.push({ screenId, tabs: parsed });
     }
-    return [...fields];
+    return screens;
   } catch {
     return null;
   }
+}
+
+/** Field ids on the project screens. Null when the screens could not be read. */
+export async function fieldsOnScreens(projectKey: string): Promise<string[] | null> {
+  const screens = await loadProjectScreens(projectKey);
+  if (!screens || screens.length === 0 || screens.length > 8) return null;
+  if (screens.some((screen) => screen.tabs.length > 8)) return null;
+  const fields = new Set<string>();
+  for (const screen of screens) {
+    for (const tab of screen.tabs) {
+      for (const fieldId of tab.fieldIds) fields.add(fieldId);
+    }
+  }
+  return [...fields];
+}
+
+/** Adds any missing field to the first tab of every screen the project uses. */
+export async function addFieldsToProjectScreens(projectKey: string, fieldIds: string[]): Promise<number> {
+  const wanted = fieldIds.filter((id) => id.length > 0);
+  if (wanted.length === 0) return 0;
+  const screens = await loadProjectScreens(projectKey);
+  if (!screens || screens.length === 0) throw new Error(`Could not read the screens for ${projectKey}`);
+  let added = 0;
+  for (const screen of screens) {
+    const tab = screen.tabs[0];
+    if (!tab) throw new Error(`Screen ${screen.screenId} has no tab`);
+    const present = new Set(screen.tabs.flatMap((item) => item.fieldIds));
+    for (const fieldId of wanted) {
+      if (present.has(fieldId)) continue;
+      const got = await call('user', 'POST', route`/rest/api/3/screens/${screen.screenId}/tabs/${tab.id}/fields`, { fieldId });
+      if (!ok(got.status)) throw fail(got.status, got.body);
+      present.add(fieldId);
+      added += 1;
+    }
+  }
+  return added;
 }
 
 function formName(template: unknown): string {
@@ -410,4 +462,309 @@ export async function updateFilter(id: string, name: string, jql: string): Promi
   const filter = filterFrom(got.body, jql);
   if (!filter) return { id, name, jql };
   return filter;
+}
+
+const SERVICE_TEMPLATE = 'com.atlassian.servicedesk:company-managed-general-service-project';
+const BUSINESS_TEMPLATE = 'com.atlassian.jira-core-project-templates:jira-core-simplified-task-tracking';
+
+export type JiraProjectInfo = {
+  id: string;
+  key: string;
+  name: string;
+  projectTypeKey: string;
+  style: string;
+};
+
+function projectFrom(body: unknown, fallbackKey: string): JiraProjectInfo | null {
+  if (!isRecord(body)) return null;
+  const id = idOf(body.id);
+  if (!id) return null;
+  return {
+    id,
+    key: typeof body.key === 'string' ? body.key : fallbackKey,
+    name: typeof body.name === 'string' ? body.name : '',
+    projectTypeKey: typeof body.projectTypeKey === 'string' ? body.projectTypeKey : '',
+    style: typeof body.style === 'string' ? body.style : '',
+  };
+}
+
+export async function readProject(key: string): Promise<JiraProjectInfo | null> {
+  const got = await call('user', 'GET', route`/rest/api/3/project/${key}`);
+  if (got.status === 404) return null;
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const project = projectFrom(got.body, key);
+  if (!project) throw new Error('project id missing');
+  return project;
+}
+
+export async function createProject(input: {
+  key: string;
+  name: string;
+  projectTypeKey: 'service_desk' | 'business';
+  leadAccountId: string;
+}): Promise<JiraProjectInfo> {
+  const got = await call('user', 'POST', route`/rest/api/3/project`, {
+    key: input.key,
+    name: input.name,
+    projectTypeKey: input.projectTypeKey,
+    projectTemplateKey: input.projectTypeKey === 'service_desk' ? SERVICE_TEMPLATE : BUSINESS_TEMPLATE,
+    leadAccountId: input.leadAccountId,
+  });
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const created = projectFrom(got.body, input.key) ?? await readProject(input.key);
+  if (!created) throw new Error(`Project ${input.key} was not created`);
+  if (!created.style) {
+    const read = await readProject(input.key);
+    if (read) return read;
+  }
+  return created;
+}
+
+export async function deleteProject(key: string): Promise<void> {
+  const got = await call('user', 'DELETE', route`/rest/api/3/project/${key}?enableUndo=${'true'}`);
+  if (got.status === 404 || ok(got.status)) return;
+  throw fail(got.status, got.body);
+}
+
+export type JiraFieldInfo = { id: string; name: string; customType: string };
+
+function fieldFrom(value: unknown): JiraFieldInfo | undefined {
+  if (!isRecord(value) || typeof value.name !== 'string') return undefined;
+  const id = idOf(value.id);
+  if (!id) return undefined;
+  const schema = isRecord(value.schema) ? value.schema : undefined;
+  const customType = schema && typeof schema.custom === 'string' ? schema.custom : '';
+  return { id, name: value.name, customType };
+}
+
+export async function listFieldsAsUser(): Promise<JiraFieldInfo[]> {
+  const got = await call('user', 'GET', route`/rest/api/3/field`);
+  if (!ok(got.status) || !Array.isArray(got.body)) throw fail(got.status, got.body);
+  const fields: JiraFieldInfo[] = [];
+  for (const field of got.body) {
+    const parsed = fieldFrom(field);
+    if (parsed) fields.push(parsed);
+  }
+  return fields;
+}
+
+export async function createCustomField(name: string, type: string, searcherKey: string): Promise<JiraFieldInfo> {
+  const got = await call('user', 'POST', route`/rest/api/3/field`, { name, type, searcherKey });
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const field = fieldFrom(got.body);
+  if (!field) throw new Error(`Field ${name} was not created`);
+  if (!field.customType) field.customType = type;
+  return field;
+}
+
+async function optionValues(fieldId: string, contextId: string): Promise<string[]> {
+  const values: string[] = [];
+  let startAt = 0;
+  for (let page = 0; page < 20; page++) {
+    const got = await call(
+      'user',
+      'GET',
+      route`/rest/api/3/field/${fieldId}/context/${contextId}/option?startAt=${startAt}&maxResults=${100}`,
+    );
+    if (!ok(got.status)) throw fail(got.status, got.body);
+    const pageValues = valuesOf(got.body);
+    for (const option of pageValues) {
+      if (isRecord(option) && typeof option.value === 'string') values.push(option.value);
+    }
+    const isLast = isRecord(got.body) && got.body.isLast === true;
+    if (isLast || pageValues.length === 0) break;
+    startAt += pageValues.length;
+  }
+  return values;
+}
+
+async function firstContextId(fieldId: string): Promise<string> {
+  const got = await call('user', 'GET', route`/rest/api/3/field/${fieldId}/context?startAt=${0}&maxResults=${50}`);
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const first = valuesOf(got.body).find((item) => isRecord(item) && idOf(item.id));
+  if (isRecord(first)) return idOf(first.id);
+  const created = await call('user', 'POST', route`/rest/api/3/field/${fieldId}/context`, {
+    name: 'BatchShield',
+    issueTypeIds: [],
+    projectIds: [],
+  });
+  if (!ok(created.status)) throw fail(created.status, created.body);
+  const id = isRecord(created.body) ? idOf(created.body.id) : '';
+  if (!id) throw new Error('field context was not created');
+  return id;
+}
+
+export async function fieldOptionValues(fieldId: string): Promise<string[]> {
+  const got = await call('user', 'GET', route`/rest/api/3/field/${fieldId}/context?startAt=${0}&maxResults=${50}`);
+  if (got.status === 404) return [];
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const first = valuesOf(got.body).find((item) => isRecord(item) && idOf(item.id));
+  if (!isRecord(first)) return [];
+  return optionValues(fieldId, idOf(first.id));
+}
+
+export async function addFieldOptions(fieldId: string, options: string[]): Promise<void> {
+  if (options.length === 0) return;
+  const contextId = await firstContextId(fieldId);
+  const got = await call('user', 'POST', route`/rest/api/3/field/${fieldId}/context/${contextId}/option`, {
+    options: options.map((value) => ({ value })),
+  });
+  if (!ok(got.status)) throw fail(got.status, got.body);
+}
+
+export async function projectIssueTypes(projectId: string): Promise<{ id: string; name: string; subtask: boolean }[]> {
+  const got = await call('user', 'GET', route`/rest/api/3/issuetype/project?projectId=${projectId}`);
+  if (!ok(got.status) || !Array.isArray(got.body)) throw fail(got.status, got.body);
+  const types: { id: string; name: string; subtask: boolean }[] = [];
+  for (const item of got.body) {
+    if (!isRecord(item)) continue;
+    const id = idOf(item.id);
+    const name = typeof item.name === 'string' ? item.name : '';
+    if (!id || !name) continue;
+    types.push({ id, name, subtask: item.subtask === true });
+  }
+  return types;
+}
+
+export async function createRequestType(
+  serviceDeskId: string,
+  issueTypeId: string,
+): Promise<{ id: string; name: string }> {
+  const got = await call('user', 'POST', route`/rest/servicedeskapi/servicedesk/${serviceDeskId}/requesttype`, {
+    name: RMA_REQUEST_TYPE_NAME,
+    description: 'Return a faulty unit',
+    issueTypeId,
+  }, { 'X-ExperimentalApi': 'opt-in' });
+  if (!ok(got.status) || !isRecord(got.body)) throw fail(got.status, got.body);
+  const id = idOf(got.body.id);
+  const name = typeof got.body.name === 'string' ? got.body.name : RMA_REQUEST_TYPE_NAME;
+  if (!id) throw new Error('Request type was not created');
+  return { id, name };
+}
+
+export async function ensureServiceRequestType(projectKey: string): Promise<void> {
+  const desk = await readServiceDesk(projectKey);
+  if (!desk || !desk.serviceDesk || !desk.serviceDeskId) throw new Error(`${projectKey} is not a service desk`);
+  if (desk.requestTypes.some((type) => type.name === RMA_REQUEST_TYPE_NAME)) return;
+  const project = await readProject(projectKey);
+  if (!project) throw new Error(`Project ${projectKey} was not found`);
+  const issueType = pickRequestIssueType(await projectIssueTypes(project.id));
+  if (!issueType) throw new Error(`No request issue type in ${projectKey}`);
+  await createRequestType(desk.serviceDeskId, issueType.id);
+}
+
+function groupFrom(value: unknown): { name: string; groupId: string } | undefined {
+  if (!isRecord(value) || typeof value.name !== 'string' || value.name.length === 0) return undefined;
+  const groupId = typeof value.groupId === 'string' ? value.groupId : '';
+  return { name: value.name, groupId };
+}
+
+async function findGroup(name: string): Promise<{ name: string; groupId: string } | undefined> {
+  const got = await call('user', 'GET', route`/rest/api/3/group/bulk?groupName=${name}`);
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const match = valuesOf(got.body).map(groupFrom).find((group) => group?.name === name);
+  return match;
+}
+
+export async function ensureGroup(name: string): Promise<{ name: string; groupId: string; created: boolean }> {
+  const existing = await findGroup(name);
+  if (existing) return { ...existing, created: false };
+  const got = await call('user', 'POST', route`/rest/api/3/group`, { name });
+  if (!ok(got.status)) {
+    const again = await findGroup(name);
+    if (again) return { ...again, created: false };
+    throw fail(got.status, got.body);
+  }
+  const created = groupFrom(got.body) ?? await findGroup(name);
+  if (!created) throw new Error(`Group ${name} was not created`);
+  return { ...created, created: true };
+}
+
+export async function listProjectRoles(): Promise<{ id: string; name: string }[]> {
+  const got = await call('user', 'GET', route`/rest/api/3/role`);
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  const list = Array.isArray(got.body) ? got.body : valuesOf(got.body);
+  const roles: { id: string; name: string }[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const id = idOf(item.id);
+    const name = typeof item.name === 'string' ? item.name : '';
+    if (id && name) roles.push({ id, name });
+  }
+  return roles;
+}
+
+function grantsFrom(body: unknown): PermissionGrant[] {
+  if (!isRecord(body) || !Array.isArray(body.permissions)) return [];
+  const grants: PermissionGrant[] = [];
+  for (const item of body.permissions) {
+    if (!isRecord(item) || typeof item.permission !== 'string' || !isRecord(item.holder)) continue;
+    const type = item.holder.type;
+    if (type !== 'projectRole' && type !== 'group' && type !== 'user') continue;
+    const parameter = typeof item.holder.parameter === 'string' ? item.holder.parameter : idOf(item.holder.parameter);
+    if (!parameter) continue;
+    const value = typeof item.holder.value === 'string' ? item.holder.value : '';
+    grants.push({
+      permission: item.permission,
+      holder: value ? { type, parameter, value } : { type, parameter },
+    });
+  }
+  return grants;
+}
+
+function holderBody(holder: PermissionGrant['holder']): { type: string; parameter: string; value?: string } {
+  if (holder.value) return { type: holder.type, parameter: holder.parameter, value: holder.value };
+  return { type: holder.type, parameter: holder.parameter };
+}
+
+export async function listPermissionSchemes(): Promise<{ id: string; name: string; grants: PermissionGrant[] }[]> {
+  const got = await call('user', 'GET', route`/rest/api/3/permissionscheme?expand=${'all'}`);
+  if (!ok(got.status) || !isRecord(got.body)) throw fail(got.status, got.body);
+  const list = Array.isArray(got.body.permissionSchemes) ? got.body.permissionSchemes : valuesOf(got.body);
+  const schemes: { id: string; name: string; grants: PermissionGrant[] }[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const id = idOf(item.id);
+    const name = typeof item.name === 'string' ? item.name : '';
+    if (!id || !name) continue;
+    schemes.push({ id, name, grants: grantsFrom(item) });
+  }
+  return schemes;
+}
+
+export async function createPermissionScheme(name: string, grants: PermissionGrant[]): Promise<{ id: string }> {
+  const got = await call('user', 'POST', route`/rest/api/3/permissionscheme`, {
+    name,
+    description: 'Restricted BatchShield investigations.',
+    permissions: grants.map((grant) => ({ permission: grant.permission, holder: holderBody(grant.holder) })),
+  });
+  if (!ok(got.status) || !isRecord(got.body)) throw fail(got.status, got.body);
+  const id = idOf(got.body.id);
+  if (!id) throw new Error('Permission scheme was not created');
+  return { id };
+}
+
+export async function addPermissionGrant(schemeId: string, grant: PermissionGrant): Promise<void> {
+  const got = await call('user', 'POST', route`/rest/api/3/permissionscheme/${schemeId}/permission`, {
+    permission: grant.permission,
+    holder: holderBody(grant.holder),
+  });
+  if (got.status === 400) {
+    const detail = errorDetail(got.body).toLowerCase();
+    if (detail.includes('already') || detail.includes('same permission')) return;
+  }
+  if (!ok(got.status)) throw fail(got.status, got.body);
+}
+
+export async function assignedPermissionScheme(projectKey: string): Promise<string | null> {
+  const got = await call('user', 'GET', route`/rest/api/3/project/${projectKey}/permissionscheme`);
+  if (got.status === 404) return null;
+  if (!ok(got.status) || !isRecord(got.body)) throw fail(got.status, got.body);
+  return idOf(got.body.id) || null;
+}
+
+export async function assignPermissionScheme(projectKey: string, schemeId: string): Promise<void> {
+  const id = /^\d+$/.test(schemeId) ? Number(schemeId) : schemeId;
+  const got = await call('user', 'PUT', route`/rest/api/3/project/${projectKey}/permissionscheme`, { id });
+  if (!ok(got.status)) throw fail(got.status, got.body);
 }

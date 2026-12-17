@@ -6,10 +6,12 @@ import {
   DEMO_CONFIRMATIONS,
   DEMO_REQUESTS,
   DEMO_SIGNAL_LOT,
+  EU_PROJECT_KEY,
   buildDemoSeed,
   demoConfirmationSource,
   demoDate,
   demoMarker,
+  demoRequestProjectKey,
   type DemoRequest,
 } from './demo-seed';
 import type { AppDeps, AsWho } from './deps';
@@ -27,6 +29,8 @@ export type DemoRunRecord = {
   created: DemoCreated[];
   preexistingInvestigationIds: string[];
   openedInvestigationIds: string[];
+  /** Set when this run ensured the RMA-EU desk. `created` is true only if this run created the project. */
+  rmaeu?: { projectId: string; created: boolean };
   cleanedAt?: string;
 };
 
@@ -54,6 +58,10 @@ export type DemoRunDeps = AppDeps & {
   deleteIssue(as: AsWho, issueId: string): Promise<void>;
   ingest(issueId: string): Promise<IngestResult>;
   serviceDesk(projectKey: string): Promise<{ serviceDeskId: string; requestTypeId: string } | { error: string }>;
+  prepareEuDesk(input: { leadAccountId: string }): Promise<{ projectId: string; created: boolean } | { error: string }>;
+  addFieldsToScreens(projectKey: string, fieldIds: string[]): Promise<void>;
+  ensureRequestType(projectKey: string): Promise<void>;
+  deleteProject(key: string): Promise<void>;
 };
 
 export type DemoRunProgress = {
@@ -191,25 +199,66 @@ export async function advanceDemoRun(
     await deps.putDemoRun(record);
   }
 
+  if (later('rmaeu')) return progress(record, 'rmaeu');
+
+  if (!hasStep(record, 'rmaeu')) {
+    const config = await deps.getConfig();
+    if (!config) return progress(record, 'rmaeu', { error: 'Run Configure first' });
+    const prepared = await deps.prepareEuDesk({ leadAccountId: input.accountId });
+    if ('error' in prepared) return progress(record, 'rmaeu', { error: prepared.error });
+    record.rmaeu = {
+      projectId: prepared.projectId,
+      created: prepared.created || record.rmaeu?.created === true,
+    };
+    if (!config.mapping.projectIds.includes(prepared.projectId)) {
+      await deps.setConfig({
+        ...config,
+        mapping: {
+          ...config.mapping,
+          projectIds: [...config.mapping.projectIds, prepared.projectId],
+        },
+      });
+    }
+    await deps.putDemoRun(record);
+    if (deps.nowMs() >= input.deadlineMs) return progress(record, 'rmaeu');
+    try {
+      const fieldIds = Object.values(config.mapping.fields).filter((id): id is string => typeof id === 'string' && id.length > 0);
+      await deps.addFieldsToScreens(EU_PROJECT_KEY, fieldIds);
+      await deps.ensureRequestType(EU_PROJECT_KEY);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      return progress(record, 'rmaeu', { error: text });
+    }
+    addStep(record, 'rmaeu');
+    await deps.putDemoRun(record);
+  }
+
   if (later('create')) return progress(record, 'create');
 
   if (record.created.length < TOTAL) {
-    const desk = await deps.serviceDesk(projectKey);
-    if ('error' in desk) return progress(record, 'create', { error: desk.error });
     const config = await deps.getConfig();
     if (!config) return progress(record, 'create', { error: 'Run Configure first' });
+    const desks = new Map<string, { serviceDeskId: string; requestTypeId: string }>();
     for (const spec of DEMO_REQUESTS) {
       if (record.created.some((item) => item.n === spec.n)) continue;
       if (deps.nowMs() >= input.deadlineMs) return progress(record, 'create');
+      const deskKey = demoRequestProjectKey(spec, projectKey);
+      let desk = desks.get(deskKey);
+      if (!desk) {
+        const loaded = await deps.serviceDesk(deskKey);
+        if ('error' in loaded) return progress(record, 'create', { error: loaded.error });
+        desk = loaded;
+        desks.set(deskKey, desk);
+      }
       const marker = demoMarker(record.runId, spec.n);
-      const found = await deps.findDemoRequest(projectKey, record.runId, marker);
+      const found = await deps.findDemoRequest(deskKey, record.runId, marker);
       if (found) {
         record.created.push({ n: spec.n, issueId: found.id, key: found.key });
         await deps.putDemoRun(record);
         continue;
       }
       const made = await deps.createCustomerRequest({
-        projectKey,
+        projectKey: deskKey,
         serviceDeskId: desk.serviceDeskId,
         requestTypeId: desk.requestTypeId,
         summary: summaryFor(spec),
@@ -317,6 +366,27 @@ export async function cleanupDemoRun(
     }
     await deps.deleteInvestigation(id);
     record.openedInvestigationIds = record.openedInvestigationIds.slice(1);
+    await deps.putDemoRun(record);
+  }
+
+  if (record.rmaeu?.created) {
+    if (deps.nowMs() >= input.deadlineMs) {
+      await deps.putDemoRun(record);
+      return { already: false };
+    }
+    await deps.deleteProject(EU_PROJECT_KEY);
+    const config = await deps.getConfig();
+    const euId = record.rmaeu.projectId;
+    if (config && euId && config.mapping.projectIds.includes(euId)) {
+      await deps.setConfig({
+        ...config,
+        mapping: {
+          ...config.mapping,
+          projectIds: config.mapping.projectIds.filter((id) => id !== euId),
+        },
+      });
+    }
+    record.rmaeu = { projectId: euId, created: false };
     await deps.putDemoRun(record);
   }
 

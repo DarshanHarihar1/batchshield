@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Investigation } from '../src/core/index';
 import { advanceDemoRun, cleanupDemoRun } from '../src/application/demo-run';
-import { demoMarker } from '../src/application/demo-seed';
+import { EU_PROJECT_KEY, demoMarker } from '../src/application/demo-seed';
 import { importLots } from '../src/application/lots-import';
 import { loadReadiness } from '../src/application/readiness';
 import { listUnresolved } from '../src/application/unresolved';
-import { T, normalize, raw } from './core/fixture';
+import { T, mapping, normalize, raw } from './core/fixture';
 import { harness } from './harness';
 
 const HEADER = [
@@ -97,6 +97,41 @@ describe('setup', () => {
     expect(inv.latestProposalId).toBeTruthy();
     const proposal = await h.deps.getProposal(inv.latestProposalId ?? '');
     expect(proposal?.estimate.proposedCents).toBe(333_000);
+  });
+
+  it('creates requests 2 and 3 in RMA-EU and keeps the proposal at $3,330', async () => {
+    const h = harness({ seeded: false });
+    const progress = await advanceDemoRun(input(h), h.demo);
+    expect(progress.ready).toBe(true);
+    const eu = h.customers.filter((request) => request.projectKey === EU_PROJECT_KEY);
+    const rma = h.customers.filter((request) => request.projectKey === 'RMA');
+    expect(eu).toHaveLength(2);
+    expect(rma).toHaveLength(6);
+    const serialField = mapping.fields.serial ?? '';
+    expect(eu.map((request) => request.fields[serialField]).sort()).toEqual([
+      'VH3-B2609-00415',
+      'VH3-B2609-00417',
+    ]);
+    const inv = await h.lot();
+    const proposal = await h.deps.getProposal(inv.latestProposalId ?? '');
+    expect(proposal?.estimate.proposedCents).toBe(333_000);
+    expect((await h.deps.getConfig())?.mapping.projectIds).toContain('p-rmaeu');
+  });
+
+  it('deletes RMA-EU only when this run created it', async () => {
+    const created = harness({ seeded: false });
+    await advanceDemoRun(input(created), created.demo);
+    await cleanupDemoRun({ deadlineMs: created.deps.nowMs() + 60_000 }, created.demo);
+    expect(created.deletedProjects).toEqual([EU_PROJECT_KEY]);
+    const cleared = (await created.deps.getConfig())?.mapping.projectIds ?? [];
+    expect(cleared).not.toContain('p-rmaeu');
+    expect(cleared).toContain('10202');
+
+    const existing = harness({ seeded: false, rmaeuExists: true });
+    await advanceDemoRun(input(existing), existing.demo);
+    await cleanupDemoRun({ deadlineMs: existing.deps.nowMs() + 60_000 }, existing.demo);
+    expect(existing.deletedProjects).toEqual([]);
+    expect((await existing.deps.getConfig())?.mapping.projectIds).toContain('p-rmaeu');
   });
 
   it('cleans up only the demo run and ignores a second cleanup', async () => {
