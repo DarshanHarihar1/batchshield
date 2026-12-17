@@ -538,12 +538,18 @@ function fieldFrom(value: unknown): JiraFieldInfo | undefined {
 }
 
 export async function listFieldsAsUser(): Promise<JiraFieldInfo[]> {
-  const got = await call('user', 'GET', route`/rest/api/3/field`);
-  if (!ok(got.status) || !Array.isArray(got.body)) throw fail(got.status, got.body);
+  // /field is cached and misses fields created moments ago; /field/search does not.
   const fields: JiraFieldInfo[] = [];
-  for (const field of got.body) {
-    const parsed = fieldFrom(field);
-    if (parsed) fields.push(parsed);
+  for (let startAt = 0, page = 0; page < 50; page++) {
+    const got = await call('user', 'GET', route`/rest/api/3/field/search?type=custom&startAt=${startAt}&maxResults=${50}`);
+    if (!ok(got.status)) throw fail(got.status, got.body);
+    const values = valuesOf(got.body);
+    for (const field of values) {
+      const parsed = fieldFrom(field);
+      if (parsed) fields.push(parsed);
+    }
+    if (values.length === 0 || (isRecord(got.body) && got.body.isLast === true)) break;
+    startAt += values.length;
   }
   return fields;
 }

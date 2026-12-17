@@ -78,12 +78,11 @@ export async function readIssueForIntake(issueIdOrKey: string, config: IssueRead
 
 /** Exact field name → id. First match wins when Jira has duplicates. */
 export async function findFieldIdsByName(names: string[]): Promise<Record<string, string>> {
-  const got = await jiraGet('app', route`/rest/api/3/field`);
-  if (got.status < 200 || got.status >= 300) throw httpError(got.status, got.body);
+  // /field is cached and misses fields created moments ago; /field/search does not.
+  const all = await pagedValues((startAt) => route`/rest/api/3/field/search?type=custom&startAt=${startAt}&maxResults=${50}`);
   const wanted = new Set(names);
   const out: Record<string, string> = {};
-  if (!Array.isArray(got.body)) return out;
-  for (const field of got.body) {
+  for (const field of all) {
     if (!isRecord(field)) continue;
     const name = field.name;
     const id = field.id;
