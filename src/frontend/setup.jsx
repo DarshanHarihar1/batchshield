@@ -7,6 +7,7 @@ import ForgeReconciler, {
   Label,
   Link,
   Lozenge,
+  SectionMessage,
   Stack,
   Text,
   TextArea,
@@ -80,7 +81,7 @@ const App = () => {
       setSafetyReviewerAccountId(typeof policy.safetyReviewerAccountId === 'string' ? policy.safetyReviewerAccountId : '');
       setSopTitle(typeof policy.sopTitle === 'string' ? policy.sopTitle : '');
       setRevision(typeof policy.revision === 'string' ? policy.revision : '');
-      setReviewDueAt(typeof policy.reviewDueAt === 'string' ? policy.reviewDueAt : '');
+      setReviewDueAt(typeof policy.reviewDueAt === 'string' ? policy.reviewDueAt.slice(0, 10) : '');
       setPolicyLoads((count) => count + 1);
     }
   };
@@ -309,7 +310,11 @@ const App = () => {
           <Text>{typeof step.detail === 'string' ? step.detail : ''}</Text>
         </Inline>
       ))}
-      {provisionError ? <Text>{provisionError}</Text> : null}
+      {provisionError ? (
+        <SectionMessage appearance="error" title="Provision stopped">
+          <Text>{provisionError}</Text>
+        </SectionMessage>
+      ) : null}
 
       <Heading as="h2">Readiness</Heading>
       <Button isDisabled={busy} onClick={() => run(async () => {
@@ -348,7 +353,7 @@ const App = () => {
       <Textfield id="bs-sop" key={`bs-sop-${policyLoads}`} defaultValue={sopTitle} onChange={(event) => setSopTitle(readField(event))} />
       <Label labelFor="bs-revision">Revision</Label>
       <Textfield id="bs-revision" key={`bs-revision-${policyLoads}`} defaultValue={revision} onChange={(event) => setRevision(readField(event))} />
-      <Label labelFor="bs-review-due">Review due date</Label>
+      <Label labelFor="bs-review-due">Review due date (YYYY-MM-DD)</Label>
       <Textfield id="bs-review-due" key={`bs-review-due-${policyLoads}`} defaultValue={reviewDueAt} onChange={(event) => setReviewDueAt(readField(event))} />
       <Button isDisabled={busy} onClick={save}>Save</Button>
       {policyStatus ? <Text>{policyStatus}</Text> : null}

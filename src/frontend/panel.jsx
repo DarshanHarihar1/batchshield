@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Button,
   DynamicTable,
+  ErrorMessage,
   Form,
   Heading,
   Inline,
@@ -10,8 +11,6 @@ import ForgeReconciler, {
   Modal,
   ModalBody,
   ModalFooter,
-  ModalHeader,
-  ModalTitle,
   ModalTransition,
   SectionMessage,
   Select,
@@ -102,6 +101,20 @@ function guidanceText(value) {
   return '—';
 }
 
+// Codes like NEEDS_EVIDENCE read as words: "Needs evidence".
+function words(code) {
+  if (typeof code !== 'string' || !code) return '—';
+  const text = code.toLowerCase().replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function when(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 function times(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '—';
 }
@@ -116,15 +129,16 @@ function appearance(state) {
 
 function why(unit) {
   if (unit.exclusionLabel) return unit.exclusionLabel;
-  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) return unit.reasonCodes.join(', ');
-  if (Array.isArray(unit.missingKeys) && unit.missingKeys.length > 0) return unit.missingKeys.join(', ');
+  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) return unit.reasonCodes.map(words).join(', ');
+  if (Array.isArray(unit.missingKeys) && unit.missingKeys.length > 0) return `Missing: ${unit.missingKeys.map(words).join(', ').toLowerCase()}`;
   return '—';
 }
 
 function evidenceLine(row) {
-  const value = row.value === undefined || row.value === null ? '' : ` ${row.value}`;
-  const source = row.source ? ` · ${row.source}` : '';
-  return `${row.key} ${row.status}${value}${source}`;
+  const shown = typeof row.value === 'boolean' ? (row.value ? 'yes' : 'no') : row.value;
+  const value = shown === undefined || shown === null ? '' : ` ${shown}`;
+  const source = row.source ? ` · ${words(row.source)}` : '';
+  return `${words(row.key)}: ${words(row.status).toLowerCase()}${value}${source}`;
 }
 
 function unitSummary(counts) {
@@ -312,7 +326,7 @@ const App = () => {
         {view && view.demo ? <Text>Demo data</Text> : null}
       </Inline>
       {view && view.state === 'INVESTIGATION' ? (
-        <Text>{`BatchShield · Last checked ${view.lastCheckedAt}`}</Text>
+        <Text>{`BatchShield · Last checked ${when(view.lastCheckedAt)}`}</Text>
       ) : (
         <Text>BatchShield</Text>
       )}
@@ -354,11 +368,11 @@ const App = () => {
 
           <Heading as="h3">Signal</Heading>
           <Text>{headline(view.signal)}</Text>
-          <Text>{`First report ${view.signal.firstReportAt || '—'}`}</Text>
-          <Text>{`Threshold crossed ${view.signal.thresholdCrossedAt || '—'}`}</Text>
+          <Text>{`First report ${when(view.signal.firstReportAt)}`}</Text>
+          <Text>{`Threshold crossed ${when(view.signal.thresholdCrossedAt)}`}</Text>
           <Text>{`All ${view.signal.n} units remain in safety scope.`}</Text>
           {view.siblings.map((item) => (
-            <Text key={item.lotId}>{`Lot ${item.lotId}: ${item.n} of ${item.shipped} · ${times(item.multiplier)} · ${item.status}`}</Text>
+            <Text key={item.lotId}>{`Lot ${item.lotId}: ${item.n} of ${item.shipped} · ${times(item.multiplier)} · ${words(item.status).toLowerCase()}`}</Text>
           ))}
           <Text>Suspected signal, not a confirmed defect.</Text>
 
@@ -372,7 +386,7 @@ const App = () => {
           <Heading as="h3">Repair-routing plan</Heading>
           {view.changes ? (
             <Stack space="space.050">
-              <Heading as="h3">Changed since the last plan</Heading>
+              <Heading as="h4">Changed since the last plan</Heading>
               {view.changes.added.map((line, index) => (
                 <Text key={`added-${index}`}>{`Added: ${line}`}</Text>
               ))}
@@ -390,12 +404,12 @@ const App = () => {
           <Text>{assumption(view.pricing)}</Text>
           {view.underReview.map((unit) => (
             <SectionMessage key={unit.unitId} appearance="warning" title={`Guidance under review — ${unit.serial}`}>
-              <Text>{Array.isArray(unit.reasonCodes) ? unit.reasonCodes.join(', ') : ''}</Text>
+              <Text>{Array.isArray(unit.reasonCodes) ? unit.reasonCodes.map(words).join(', ') : ''}</Text>
             </SectionMessage>
           ))}
           {view.plan.remedy.map((action) => (
             <Stack key={action.actionId} space="space.050">
-              <Text>{`${action.kind} · ${action.serial || '—'} · ${action.targetTicketKey || '—'} · ${visibilityWord(action.visibility)}`}</Text>
+              <Text>{`${words(action.kind)} · ${action.serial || '—'} · ${action.targetTicketKey || '—'} · ${visibilityWord(action.visibility)}`}</Text>
               <Text>{action.body}</Text>
             </Stack>
           ))}
@@ -416,9 +430,6 @@ const App = () => {
         {modal ? (
           <Modal onClose={() => setModal(null)} title={`Confirm / correct ${modal.serial}`}>
             <Form onSubmit={submit}>
-              <ModalHeader>
-                <ModalTitle>Confirm / correct</ModalTitle>
-              </ModalHeader>
               <ModalBody>
                 <Stack space="space.100">
                   <Label labelFor="bs-evidence-key">Evidence item</Label>
@@ -429,6 +440,7 @@ const App = () => {
                     onChange={(next) => {
                       setKeyName(readValue(next));
                       setConfirmed('');
+                      setFormError('');
                     }}
                   />
                   <Label labelFor="bs-evidence-value">Confirmed value</Label>
@@ -437,10 +449,16 @@ const App = () => {
                       id="bs-evidence-value"
                       options={YES_NO}
                       value={optionOf(YES_NO, confirmed)}
-                      onChange={(next) => setConfirmed(readValue(next))}
+                      onChange={(next) => {
+                        setConfirmed(readValue(next));
+                        setFormError('');
+                      }}
                     />
                   ) : (
-                    <Textfield id="bs-evidence-value" key={keyName} onChange={(event) => setConfirmed(readValue(event))} />
+                    <Textfield id="bs-evidence-value" key={keyName} onChange={(event) => {
+                      setConfirmed(readValue(event));
+                      setFormError('');
+                    }} />
                   )}
                   <Label labelFor="bs-evidence-source">Verification source</Label>
                   <Select
@@ -451,7 +469,7 @@ const App = () => {
                   />
                   <Label labelFor="bs-evidence-ref">Source reference</Label>
                   <Textfield id="bs-evidence-ref" onChange={(event) => setSourceRef(readValue(event))} />
-                  {formError ? <Text>{formError}</Text> : null}
+                  {formError ? <ErrorMessage>{formError}</ErrorMessage> : null}
                 </Stack>
               </ModalBody>
               <ModalFooter>
@@ -491,12 +509,12 @@ function UnitTable({ units, onConfirm, onOutcome }) {
               </Stack>
             ),
           },
-          { key: 'state', content: <Lozenge appearance={appearance(unit.state)}>{unit.state}</Lozenge> },
+          { key: 'state', content: <Lozenge appearance={appearance(unit.state)}>{words(unit.state)}</Lozenge> },
           { key: 'why', content: why(unit) },
           { key: 'guidance', content: guidanceText(unit.guidance) },
           {
             key: 'confirm',
-            content: onConfirm ? <Button onClick={() => onConfirm(unit)}>Confirm / correct</Button> : '—',
+            content: onConfirm ? <Button onClick={() => onConfirm(unit)}>{`Confirm ${unit.serial}`}</Button> : '—',
           },
         ];
         if (onOutcome) cells.push({ key: 'outcome', content: <OutcomeCell unit={unit} onOutcome={onOutcome} /> });
