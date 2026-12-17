@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import {
   EVIDENCE_KEYS,
   EVIDENCE_LABEL,
   formatGrouped,
+  hashId,
   ticketEvidence,
   type EvidenceItem,
   type EvidenceKey,
@@ -89,6 +91,19 @@ export type EvidencePackResult =
   | { ok: false; error: string };
 
 const PARTIAL = 'Partial view: the pack needs every request in the lot';
+const LOCK_TRIES = 25;
+const LOCK_GAP_MS = 20;
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function packDigest(csv: string): string {
+  const stable = csv.replace(/^Generated at,.*$/m, 'Generated at,');
+  return hashId('evidence-pack', stable);
+}
 
 /** Quote commas, quotes, and newlines. Prefix = + - or @, including after space, tab, or CR. */
 export function csvCell(value: string): string {
@@ -334,11 +349,40 @@ export async function attachEvidencePack(
   };
   const csv = buildEvidencePackCsv(header, units);
   const filename = evidencePackFilename(lot.lotId, generatedAt);
-  try {
-    const attached = await deps.attachIssueFile(issueId, filename, csv);
-    return { ok: true, filename: attached.filename, href: attached.href };
-  } catch (error) {
-    const message = error instanceof Error && error.message ? error.message : 'The pack was not attached.';
-    return { ok: false, error: message };
+  const digest = packDigest(csv);
+  const lockId = investigation.investigationId;
+  for (let attempt = 0; attempt < LOCK_TRIES; attempt += 1) {
+    const owner = randomUUID();
+    const got = await deps.acquireLock(lockId, owner, deps.nowMs());
+    if (got === 'BUSY') {
+      const peeked = await deps.getInvestigation(lockId);
+      const pack = peeked?.evidencePack;
+      if (pack && pack.digest === digest) return { ok: true, filename: pack.filename, href: pack.href };
+      await pause(LOCK_GAP_MS);
+      continue;
+    }
+    try {
+      const current = await deps.getInvestigation(lockId);
+      if (!current || current.status !== 'OPEN') return { ok: false, error: 'There is no open investigation for this lot.' };
+      const pack = current.evidencePack;
+      if (pack && pack.digest === digest) return { ok: true, filename: pack.filename, href: pack.href };
+      try {
+        const attached = await deps.attachIssueFile(issueId, filename, csv);
+        await deps.putInvestigation({
+          ...current,
+          evidencePack: { digest, filename: attached.filename, href: attached.href },
+        });
+        return { ok: true, filename: attached.filename, href: attached.href };
+      } catch (error) {
+        const message = error instanceof Error && error.message ? error.message : 'The pack was not attached.';
+        return { ok: false, error: message };
+      }
+    } finally {
+      await deps.releaseLock(lockId, owner);
+    }
   }
+  const peeked = await deps.getInvestigation(lockId);
+  const pack = peeked?.evidencePack;
+  if (pack && pack.digest === digest) return { ok: true, filename: pack.filename, href: pack.href };
+  return { ok: false, error: 'BatchShield is updating this lot. Try again in a moment.' };
 }

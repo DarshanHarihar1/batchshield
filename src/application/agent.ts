@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   EVIDENCE_LABEL,
   STATE_TEXT,
@@ -356,14 +357,35 @@ export async function draftEvidenceRequest(
   if (!facts) return { ok: false, reason: 'NOTHING_TO_ASK', internalChecks: internalLabels(decision) };
 
   const target = unit.issueIds.includes(request.issueId) ? request.issueId : unit.canonicalIssueId;
-  const search = await deps.findCommentsByMarker('user', target, facts.chaseId);
-  if (!search.complete) return { ok: false, reason: 'UNCONFIRMED' };
-  const existing = search.found[0];
-  if (existing) return { ok: true, existing: true, commentId: existing.id };
-
-  const text = await draftText(facts, wording);
-  const posted = await deps.postInternalComment(target, draftBody(facts, text));
-  return { ok: true, existing: false, commentId: posted.id, draft: text };
+  const lockId = `draft:${facts.chaseId}`;
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const owner = randomUUID();
+    const got = await deps.acquireLock(lockId, owner, deps.nowMs());
+    if (got === 'BUSY') {
+      const peek = await deps.findCommentsByMarker('user', target, facts.chaseId);
+      const found = peek.complete ? peek.found[0] : undefined;
+      if (found) return { ok: true, existing: true, commentId: found.id };
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+      continue;
+    }
+    try {
+      const search = await deps.findCommentsByMarker('user', target, facts.chaseId);
+      if (!search.complete) return { ok: false, reason: 'UNCONFIRMED' };
+      const existing = search.found[0];
+      if (existing) return { ok: true, existing: true, commentId: existing.id };
+      const text = await draftText(facts, wording);
+      const posted = await deps.postInternalComment(target, draftBody(facts, text));
+      return { ok: true, existing: false, commentId: posted.id, draft: text };
+    } finally {
+      await deps.releaseLock(lockId, owner);
+    }
+  }
+  const last = await deps.findCommentsByMarker('user', target, facts.chaseId);
+  const comment = last.complete ? last.found[0] : undefined;
+  if (comment) return { ok: true, existing: true, commentId: comment.id };
+  return { ok: false, reason: 'UNCONFIRMED' };
 }
 
 async function investigationForIssue(deps: AppDeps, world: World, issueId: string): Promise<Investigation | undefined> {

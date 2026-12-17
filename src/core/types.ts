@@ -379,6 +379,8 @@ export interface Investigation {
   containment?: Containment;
   /** Person's safety read. Never set by recompute. Not a regulatory filing. */
   safetyDecision?: SafetyDecision;
+  /** Last pack attached for these facts. The same digest does not attach again. */
+  evidencePack?: { digest: string; filename: string; href: string };
   lastCheckedAt: ISODateTime;
   guidance: Record<Id, GuidanceRecord>;
   /** WITHDRAWN records replaced by a later routing cycle (kept for money history). */

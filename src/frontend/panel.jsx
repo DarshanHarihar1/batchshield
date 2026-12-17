@@ -193,16 +193,16 @@ function money(cents) {
   return `${sign}$${text}`;
 }
 
-function outcomeText(kind) {
+export function outcomeText(kind) {
   const match = OUTCOMES.find(([value]) => value === kind);
-  return match ? match[1].toLowerCase() : '';
+  return match ? match[1].toLowerCase() : humanEnum(kind);
 }
 
-function guidanceText(value) {
+export function guidanceText(value) {
   if (value === 'ACTIVE') return 'Active';
   if (value === 'UNDER_REVIEW') return 'Under review';
   if (value === 'WITHDRAWN') return 'Withdrawn';
-  return '';
+  return humanEnum(value);
 }
 
 function guidanceAppearance(value) {
@@ -238,6 +238,14 @@ function formatTimes(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '';
 }
 
+const ENUM_CODE = /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/;
+
+export function humanEnum(code) {
+  if (typeof code !== 'string' || !ENUM_CODE.test(code)) return '';
+  const text = code.toLowerCase().replace(/_/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function signalAppearance(status) {
   if (status === 'SUSPECTED') return 'moved';
   if (status === 'NORMAL') return 'success';
@@ -248,7 +256,7 @@ export function signalLabel(status) {
   if (status === 'SUSPECTED') return 'Suspected';
   if (status === 'NORMAL') return 'Normal';
   if (status === 'INSUFFICIENT_DATA') return 'Insufficient data';
-  return 'Unknown';
+  return humanEnum(status) || 'Unknown';
 }
 
 export function unitAppearance(state) {
@@ -257,12 +265,12 @@ export function unitAppearance(state) {
   return 'default';
 }
 
-function stateLabel(state) {
+export function stateLabel(state) {
   if (state === 'ELIGIBLE') return 'Eligible';
   if (state === 'EXCLUDED') return 'Excluded';
   if (state === 'NOT_COVERED') return 'Not covered';
   if (state === 'NEEDS_EVIDENCE') return 'Needs evidence';
-  return 'Unknown';
+  return humanEnum(state) || 'Unknown';
 }
 
 export function evidenceAppearance(status) {
@@ -277,7 +285,7 @@ function evidenceStatusLabel(status) {
   if (status === 'UNCONFIRMED') return 'Unconfirmed';
   if (status === 'MISSING') return 'Missing';
   if (status === 'CONFLICT') return 'Conflict';
-  return 'Unknown';
+  return humanEnum(status) || 'Unknown';
 }
 
 function evidenceLabel(key) {
@@ -289,7 +297,7 @@ function evidenceValue(row) {
   if (row.value === undefined || row.value === null || row.value === '') return '';
   const text = String(row.value).trim();
   if (!text || text === 'undefined' || text === 'null') return '';
-  return text;
+  return humanEnum(text) || text;
 }
 
 function hasConflict(unit) {
@@ -297,8 +305,8 @@ function hasConflict(unit) {
   return Array.isArray(unit.evidence) && unit.evidence.some((row) => row.status === 'CONFLICT');
 }
 
-function why(unit) {
-  if (unit.exclusionLabel) return unit.exclusionLabel;
+export function why(unit) {
+  if (unit.exclusionLabel) return humanEnum(unit.exclusionLabel) || unit.exclusionLabel;
   if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) {
     const lines = unit.reasonCodes.map(reasonPhrase).filter(Boolean);
     if (lines.length > 0) return lines.join('. ');
@@ -322,7 +330,7 @@ function unitSummary(counts) {
 
 function faultRule(key) {
   if (!key || key === 'ALL') return 'any fault';
-  return String(key).split('+').filter((part) => part && part !== 'undefined' && part !== 'null').join(', ');
+  return String(key).split('+').filter((part) => part && part !== 'undefined' && part !== 'null').map((part) => humanEnum(part) || part).join(', ');
 }
 
 function signalLine(signal) {
@@ -371,11 +379,11 @@ function groupUnits(units) {
   ].filter((group) => group.units.length > 0);
 }
 
-function containmentLabel(status) {
+export function containmentLabel(status) {
   if (status === 'QUARANTINE') return 'Quarantine';
   if (status === 'INSPECT_BEFORE_USE') return 'Inspect before use';
   if (status === 'CONTAINED') return 'Contained';
-  return 'No hold';
+  return humanEnum(status) || 'No hold';
 }
 
 function containmentAppearance(status) {
@@ -385,10 +393,10 @@ function containmentAppearance(status) {
   return 'default';
 }
 
-function safetyLabel(status) {
+export function safetyLabel(status) {
   if (status === 'NOT_SAFETY') return 'Not a safety issue';
   if (status === 'POSSIBLE_REPORTABLE') return 'Possible reportable hazard';
-  return 'Not assessed';
+  return humanEnum(status) || 'Not assessed';
 }
 
 function safetyAppearance(status) {
