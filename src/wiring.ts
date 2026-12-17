@@ -8,6 +8,8 @@ import {
   findLink,
   linkIssues,
   lookupIssueByKey,
+  attachIssueFile,
+  displayName,
   assignIssue,
   postApproverComment,
   postComment,
@@ -127,6 +129,8 @@ export function buildDeps(): AppDeps {
     findLink,
     visibleIssueIds,
     canSeeIssue,
+    displayName,
+    attachIssueFile,
     lookupIssueByKey,
     nowMs: () => Date.now(),
   };

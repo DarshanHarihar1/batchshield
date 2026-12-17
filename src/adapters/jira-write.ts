@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import api, { route } from '@forge/api';
 import { HttpStatusError } from '../application/http-error';
 import { approverCommentDoc } from '../application/notify';
@@ -304,6 +305,67 @@ export async function canSeeIssue(issueId: string): Promise<boolean> {
   if (got.status === 200) return true;
   if (got.status >= 500) throw reject(got.status, got.body);
   return false;
+}
+
+/** Display name as the invoking user. Empty when the account is missing or Jira returns none. */
+export async function displayName(accountId: string): Promise<string> {
+  if (!accountId) return '';
+  const got = await call('user', 'GET', route`/rest/api/3/user?accountId=${accountId}`);
+  if (got.status >= 500) throw reject(got.status, got.body);
+  if (got.status !== 200 || !isRecord(got.body)) return '';
+  return typeof got.body.displayName === 'string' ? got.body.displayName.trim() : '';
+}
+
+/**
+ * Multipart body for one file part named `file`.
+ * requestJira takes a string body, so the boundary travels in Content-Type.
+ */
+export function multipartFile(filename: string, content: string): { body: string; contentType: string } {
+  let boundary = `BatchShield${randomBytes(12).toString('hex')}`;
+  while (content.includes(boundary)) boundary = `BatchShield${randomBytes(12).toString('hex')}`;
+  const safeName = filename.replace(/[\r\n"]/g, '_');
+  const body = [
+    `--${boundary}`,
+    `Content-Disposition: form-data; name="file"; filename="${safeName}"`,
+    'Content-Type: text/csv; charset=utf-8',
+    '',
+    content,
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+/**
+ * POST /rest/api/3/issue/{id}/attachments as the invoking user.
+ * X-Atlassian-Token: no-check is required. Scope is the existing write:jira-work grant.
+ */
+export async function attachIssueFile(
+  issueId: string,
+  filename: string,
+  csv: string,
+): Promise<{ id: string; filename: string; href: string }> {
+  const form = multipartFile(filename, csv);
+  const response = await client('user').requestJira(route`/rest/api/3/issue/${issueId}/attachments`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': form.contentType,
+      'X-Atlassian-Token': 'no-check',
+    },
+    body: form.body,
+  });
+  const text = await response.text();
+  const body = parseBody(text);
+  if (response.status < 200 || response.status >= 300) throw reject(response.status, body);
+  const rows = Array.isArray(body) ? body : [];
+  const match = rows.find((item) => isRecord(item) && item.filename === filename) ?? rows[0];
+  if (!isRecord(match)) throw new Error('Jira attachment create returned no file');
+  const id = idOf(match.id);
+  const href = typeof match.content === 'string' ? match.content : '';
+  const savedName = typeof match.filename === 'string' && match.filename ? match.filename : filename;
+  if (!id || !href) throw new Error('Jira attachment create returned no file');
+  return { id, filename: savedName, href };
 }
 
 /** As the invoking user. A miss is undefined; stored tickets still identify a hidden issue. */

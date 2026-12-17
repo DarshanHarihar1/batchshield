@@ -112,6 +112,13 @@ modules:
       resolver:
         function: resolver
       render: native
+  jira:globalPage:
+    - key: bs-lots
+      title: BatchShield lots
+      resource: lots-ui
+      resolver:
+        function: resolver
+      render: native
   trigger:
     - key: bs-issue-events
       function: on-issue-event
@@ -209,6 +216,8 @@ resources:
     path: src/frontend/panel.jsx
   - key: setup-ui
     path: src/frontend/setup.jsx
+  - key: lots-ui
+    path: src/frontend/lots.jsx
   - key: static
     path: static
 permissions:

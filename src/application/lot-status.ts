@@ -1,8 +1,10 @@
 import {
   EVIDENCE_LABEL,
   formatGrouped,
+  type ContainmentStatus,
   type Lot,
   type Proposal,
+  type SafetyDecisionStatus,
   type SignalCalculation,
 } from '../core/index';
 import type { AppDeps } from './deps';
@@ -46,6 +48,25 @@ export type LotStatusResult = {
   message: string;
 };
 
+/** One row on the lots page. Partial rows carry a count only, same as lot status. */
+export type LotsPageFull = LotStatusFull & {
+  partial: false;
+  containment: string;
+  safety: string;
+  plan: string;
+  /** Open investigation issue the caller cannot open. The key is omitted. */
+  investigationRestricted: boolean;
+  /** Suspected lot whose investigation issue the caller can open. */
+  canPack: boolean;
+};
+
+export type LotsPageRow = LotsPageFull | LotStatusPartial;
+
+export type LotsPageResult = {
+  ok: true;
+  lots: LotsPageRow[];
+};
+
 function isPartial(lot: LotStatusLot): lot is LotStatusPartial {
   return 'partial' in lot && lot.partial === true;
 }
@@ -84,8 +105,14 @@ function messageFor(lots: LotStatusLot[]): string {
   return lines.join(' ');
 }
 
-async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalculation): Promise<LotStatusLot> {
-  const ids = issueIdsInLot(world, lot.lotId, false);
+async function oneLot(
+  deps: AppDeps,
+  world: World,
+  lot: Lot,
+  signal: SignalCalculation,
+  includeUnresolved = false,
+): Promise<LotStatusLot> {
+  const ids = issueIdsInLot(world, lot.lotId, includeUnresolved);
   const visible = await deps.visibleIssueIds(ids);
   const visibleCount = ids.filter((id) => visible.has(id)).length;
   if (visibleCount !== ids.length) {
@@ -188,4 +215,69 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
     lots.push(await oneLot(deps, world, lot, signal));
   }
   return { ok: true, lots, message: messageFor(lots) };
+}
+
+function containmentLabel(status: ContainmentStatus | undefined): string {
+  if (status === 'QUARANTINE') return 'Quarantine';
+  if (status === 'INSPECT_BEFORE_USE') return 'Inspect before use';
+  if (status === 'CONTAINED') return 'Contained';
+  return 'No hold';
+}
+
+function safetyLabel(status: SafetyDecisionStatus | undefined): string {
+  if (status === 'NOT_SAFETY') return 'Not a safety issue';
+  if (status === 'POSSIBLE_REPORTABLE') return 'Possible reportable hazard';
+  return 'Not assessed';
+}
+
+function planLabel(status: LotStatusFull['proposalStatus']): string {
+  if (status === 'PENDING') return 'Awaiting approval';
+  if (status === 'APPROVED_IN_PROGRESS') return 'Approved';
+  return 'No plan';
+}
+
+function pageRank(row: LotsPageRow): number {
+  return !isPartial(row) && row.status === 'SUSPECTED' ? 0 : 1;
+}
+
+async function pageDecoration(
+  deps: AppDeps,
+  lotId: string,
+  row: LotStatusFull,
+): Promise<Pick<LotsPageFull, 'containment' | 'safety' | 'plan' | 'investigationRestricted' | 'canPack'>> {
+  const investigationId = await deps.getOpenInvestigationId(lotId);
+  const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
+  const investigation = stored && stored.status === 'OPEN' ? stored : undefined;
+  const issueId = investigation?.investigationIssueId;
+  const restricted = !!issueId && !(await deps.canSeeIssue(issueId));
+  return {
+    containment: containmentLabel(investigation?.containment?.status),
+    safety: safetyLabel(investigation?.safetyDecision?.status),
+    plan: planLabel(row.proposalStatus),
+    investigationRestricted: restricted,
+    canPack: row.status === 'SUSPECTED' && !!issueId && !restricted,
+  };
+}
+
+/** Every current lot, suspected first. Counts and links use the same visibility check as the issue panel. */
+export async function lotsOverview(deps: AppDeps): Promise<LotsPageResult> {
+  const world = await loadWorld(deps, deps.nowMs());
+  if (!world) return { ok: true, lots: [] };
+  const lots: LotsPageRow[] = [];
+  for (const lot of world.lots) {
+    const signal = world.signals.find((item) => item.lotId === lot.lotId);
+    if (!signal) continue;
+    const row = await oneLot(deps, world, lot, signal, true);
+    if (isPartial(row)) {
+      lots.push(row);
+      continue;
+    }
+    lots.push({
+      ...row,
+      partial: false,
+      ...(await pageDecoration(deps, lot.lotId, row)),
+    });
+  }
+  lots.sort((a, b) => pageRank(a) - pageRank(b) || a.lotId.localeCompare(b.lotId));
+  return { ok: true, lots };
 }
