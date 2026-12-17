@@ -261,3 +261,193 @@ export interface SignalCalculation {
   thresholdCrossedAt?: ISODateTime;
   insufficientReason?: string;
 }
+
+// ---------- investigations, plans, execution (day 4) ----------
+// Source: PLAN.md §5–7, sol breakdown §3–5. Pure data.
+
+export type ActionKind =
+  | 'CREATE_INVESTIGATION' // issue in the restricted investigation project (APP, automatic)
+  | 'CREATE_SAFETY_REVIEW' // issue in the restricted investigation project (APP, automatic)
+  | 'LINK_SAFETY_REVIEW' // investigation issue <-> safety issue (APP, automatic)
+  | 'LINK_REQUEST' // RMA issue <-> investigation issue (APP, automatic)
+  | 'ROUTE_UNIT' // internal comment on the unit's canonical RMA (USER approver, approval)
+  | 'WITHDRAW_GUIDANCE' // internal comment on the same RMA (USER approver, approval)
+  | 'CREATE_REVIEW_TASK' // issue in the investigation project (USER approver, approval)
+  | 'CHASE_EVIDENCE'; // agent draft (day 8); never emitted by planInvestigation
+
+export interface PlannedAction {
+  actionId: Id;
+  kind: ActionKind;
+  investigationId: Id;
+  unitId?: Id;
+  serial?: string;
+  policyRevision?: string;
+  /** RMA issue id: comment target, or the RMA end of LINK_REQUEST. Absent for issue creation and LINK_SAFETY_REVIEW. */
+  targetIssueId?: Id;
+  /** Issue creation only. */
+  summary?: string;
+  /** Plain text. Issues and comments: contains `[BS:<actionId>]`. Links: ''. */
+  body: string;
+  visibility: 'INTERNAL' | 'RESTRICTED_PROJECT';
+  executionAs: 'APP' | 'USER';
+  approvalRequired: boolean;
+  /** Action ids that must be APPLIED first (links depend on the issue creations). */
+  dependsOn: Id[];
+  withdrawsActionId?: Id;
+  /** ROUTE_UNIT only: 0 first time; previous cycle + 1 after a completed withdrawal. */
+  routingCycle?: number;
+  /** ROUTE_UNIT only: lot.unitReplacementCents - lot.fieldKitCents. */
+  estimateCents?: MoneyCents;
+  /** See actionDigestOf: what an approval or a ledger entry binds. */
+  actionDigest: string;
+}
+
+export type LedgerStatus = 'INTENT' | 'APPLIED' | 'UNCERTAIN' | 'FAILED' | 'BLOCKED';
+
+export interface LedgerEntry {
+  actionId: Id;
+  investigationId: Id;
+  kind: ActionKind;
+  actionDigest: string;
+  status: LedgerStatus;
+  proposalId?: Id;
+  approvalId?: Id;
+  actor: 'APP' | 'USER';
+  actorAccountId?: Id;
+  targetIssueId?: Id;
+  /** Issue id, comment id or link id once APPLIED. */
+  artifactId?: Id;
+  artifactKey?: string; // issue key for created issues
+  attempts: number;
+  updatedAt: ISODateTime;
+  lastErrorCode?: string;
+}
+
+/** Stored guidance per unit. UNDER_REVIEW is never stored: it is derived on every plan (see GuidanceView). */
+export interface GuidanceRecord {
+  unitId: Id;
+  serial: string;
+  routeActionId: Id;
+  routingCycle: number; // 0 for the first route; +1 for a route after a completed withdrawal
+  policyRevision: string;
+  state: 'ACTIVE' | 'WITHDRAWN';
+  appliedAt: ISODateTime;
+  estimateCents: MoneyCents;
+  withdrawalActionId?: Id;
+  withdrawnAt?: ISODateTime;
+}
+
+export type GuidanceView = 'ACTIVE' | 'UNDER_REVIEW' | 'WITHDRAWN';
+
+export interface Investigation {
+  investigationId: Id;
+  streamId: Id;
+  lotId: Id;
+  componentFamily: string;
+  countRuleKey: string;
+  episode: number;
+  status: 'OPEN' | 'RESOLVED';
+  investigationIssueId?: Id;
+  investigationIssueKey?: string;
+  safetyIssueId?: Id;
+  safetyIssueKey?: string;
+  openedAt: ISODateTime;
+  /** Frozen at opening: the signal that opened it. */
+  detection: {
+    detectedAt: ISODateTime;
+    n: number;
+    expectedCount: number;
+    multiplier: number;
+    firstReportAt?: ISODateTime;
+    thresholdCrossedAt?: ISODateTime;
+  };
+  latestProposalId?: Id;
+  lastCheckedAt: ISODateTime;
+  guidance: Record<Id, GuidanceRecord>;
+  /** WITHDRAWN records replaced by a later routing cycle (kept for money history). */
+  guidanceHistory: GuidanceRecord[];
+}
+
+export interface MoneySummary {
+  perUnitCents: MoneyCents;
+  /** ROUTE_UNIT actions in the current remedy plan (not yet applied). */
+  proposedCents: MoneyCents;
+  proposedUnitIds: Id[];
+  /** ACTIVE guidance whose unit is still eligible. */
+  appliedCents: MoneyCents;
+  /** ACTIVE guidance whose unit is no longer eligible (derived UNDER_REVIEW). */
+  underReviewCents: MoneyCents;
+  /** WITHDRAWN guidance (history). */
+  withdrawnCents: MoneyCents;
+  /** Units recorded repaired with the kit (day 9 outcome recording; 0 until then). */
+  confirmedCents: MoneyCents;
+}
+
+export interface PlanInput {
+  investigation: Investigation;
+  lot: Lot;
+  policy?: Policy;
+  /** computeSignal(lot, units, now): LINK_REQUEST covers the issues of signal.countedUnitIds. */
+  signal: SignalCalculation;
+  /** All units; the plan uses those whose lot resolved to investigation.lotId. */
+  units: readonly Unit[];
+  /** decideUnit result for every unit above (matched by unitId). */
+  decisions: readonly UnitDecision[];
+  /** Ledger entries of this investigation. */
+  ledger: readonly LedgerEntry[];
+}
+
+export interface PlanResult {
+  /** Automatic APP actions still to do, in execution order. */
+  automatic: PlannedAction[];
+  /** Approval-required USER actions still to do, in execution order (withdrawals + review tasks, then routes; by unitId). */
+  remedy: PlannedAction[];
+  /** Ledger INTENT/UNCERTAIN action ids: reconcile by marker; never emitted again. */
+  reconcile: Id[];
+  /** Same action id already APPLIED/BLOCKED with a different digest. */
+  blocked: { actionId: Id; reason: 'DIGEST_CHANGED' | 'LEDGER_BLOCKED' }[];
+  /** Guidance view per unitId that has a GuidanceRecord. */
+  guidance: Record<Id, GuidanceView>;
+  underReview: { unitId: Id; serial: string; reasonCodes: ReasonCode[] }[];
+  /** hashId over the in-lot units' decision inputs and the policy identity. */
+  evidenceDigest: string;
+  /** hashId over remedy actions' (actionId, actionDigest) in order. */
+  actionsDigest: string;
+  money: MoneySummary;
+}
+
+export interface Proposal {
+  proposalId: Id;
+  investigationId: Id;
+  supersedes?: Id;
+  evidenceDigest: string;
+  actionsDigest: string;
+  actions: PlannedAction[]; // the remedy actions at creation
+  estimate: { proposedCents: MoneyCents; unitIds: Id[] };
+  createdAt: ISODateTime;
+  expiresAt: ISODateTime;
+}
+
+export interface Approval {
+  approvalId: Id;
+  proposalId: Id;
+  investigationId: Id;
+  evidenceDigest: string;
+  actionsDigest: string;
+  approvedBy: Id;
+  approvedAt: ISODateTime;
+}
+
+export type ApprovalCheck =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | 'NOT_APPROVER'
+        | 'PARTIAL_VIEW'
+        | 'NO_PROPOSAL'
+        | 'SUPERSEDED'
+        | 'EXPIRED'
+        | 'ALREADY_APPROVED'
+        | 'STALE'; // current plan digests differ from the proposal's
+    };
