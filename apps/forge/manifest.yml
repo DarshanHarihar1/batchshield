@@ -1,0 +1,70 @@
+# ponytail: day-1 spike manifest (S1a, S5, S9). Grows into PLAN.md §13; keys already match the final ones.
+modules:
+  rovo:agent:
+    - key: bs-agent
+      name: BatchShield
+      description: Spike agent. Posts an internal note on the current request so we can check who authored it.
+      icon: resource:static;icons/batchshield.svg
+      prompt: >
+        You are BatchShield, a spike agent used to test platform behaviour.
+        When the user asks you to post a test note, call the bs-spike-note action once.
+        Report the action's result exactly, including commentId and author.
+      conversationStarters:
+        - Post a test note on this request
+      actions:
+        - bs-spike-note
+  action:
+    - key: bs-spike-note
+      name: Post test internal note
+      function: act-spike-note
+      actionVerb: CREATE
+      description: Posts one internal (agent-only) comment on the Jira Service Management request the user is viewing, as that user.
+      inputs:
+        note:
+          title: Note
+          type: string
+          required: false
+          description: Optional extra text to include in the note
+  jira:issuePanel:
+    - key: bs-panel
+      title: BatchShield
+      icon: resource:static;icons/batchshield.svg
+      resource: panel-ui
+      resolver:
+        function: resolver
+      render: native
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: act-spike-note
+      handler: agent.spikeNote
+app:
+  runtime:
+    name: nodejs26.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/0ddb0864-6b8a-4d2e-83fd-db7c52173824
+  storage:
+    entities:
+      - name: bslock
+        attributes:
+          investigationId:
+            type: string
+          owner:
+            type: string
+          expiresAt:
+            type: integer
+        indexes:
+          - investigationId
+resources:
+  - key: panel-ui
+    path: src/frontend/panel.jsx
+  - key: static
+    path: static
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:servicedesk-request
+    - write:servicedesk-request
+    - storage:app
