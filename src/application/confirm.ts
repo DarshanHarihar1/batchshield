@@ -1,0 +1,164 @@
+import { randomUUID } from 'node:crypto';
+import {
+  EVIDENCE_KEYS,
+  hashId,
+  normalizeCode,
+  normalizeSerial,
+  type EvidenceItem,
+  type EvidenceKey,
+  type EvidenceSource,
+  type EvidenceValue,
+} from '../core/index';
+import type { AppDeps } from './deps';
+import { loadWorld, recompute } from './recompute';
+
+const CONFIRM_SOURCES = new Set<EvidenceSource>(['AGENT_CONFIRMED', 'TECH_INSPECTION', 'DEVICE_LOG']);
+const BOOLEAN_KEYS = new Set<EvidenceKey>(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
+const RECOMPUTE_BUDGET_MS = 15_000; // resolver cap is 25 s
+
+export type ConfirmResult =
+  | { ok: true; evidenceId: string; previous: EvidenceValue[] }
+  | { ok: false; error: string };
+
+type Parsed =
+  | { ok: true; key: EvidenceKey; value: EvidenceValue; source: EvidenceSource; sourceRef?: string }
+  | { ok: false; error: string };
+
+function isKey(value: unknown): value is EvidenceKey {
+  return typeof value === 'string' && (EVIDENCE_KEYS as readonly string[]).includes(value);
+}
+
+async function parseInput(
+  input: { key: unknown; value: unknown; source: unknown; sourceRef?: unknown },
+  deps: AppDeps,
+): Promise<Parsed> {
+  if (!isKey(input.key)) return { ok: false, error: 'BAD_KEY' };
+  if (typeof input.source !== 'string' || !CONFIRM_SOURCES.has(input.source as EvidenceSource)) {
+    return { ok: false, error: 'BAD_SOURCE' };
+  }
+  if (typeof input.value === 'string' && input.value.trim().toLowerCase() === 'unknown') {
+    return { ok: false, error: 'UNKNOWN_VALUE' };
+  }
+  let sourceRef: string | undefined;
+  if (input.sourceRef !== undefined) {
+    if (typeof input.sourceRef !== 'string') return { ok: false, error: 'BAD_VALUE' };
+    if (input.sourceRef.length > 0) sourceRef = input.sourceRef;
+  }
+  const source = input.source as EvidenceSource;
+  if (input.key === 'SERIAL') {
+    const serial = normalizeSerial(input.value);
+    if (!serial) return { ok: false, error: 'BAD_VALUE' };
+    return { ok: true, key: input.key, value: serial, source, ...(sourceRef ? { sourceRef } : {}) };
+  }
+  if (input.key === 'FAULT_CODE') {
+    const config = await deps.getConfig();
+    if (!config) return { ok: false, error: 'NO_CONFIG' };
+    const code = normalizeCode(input.value);
+    if (!code || !config.faultCodes.some((option) => option.code === code)) return { ok: false, error: 'BAD_VALUE' };
+    return { ok: true, key: input.key, value: code, source, ...(sourceRef ? { sourceRef } : {}) };
+  }
+  if (!BOOLEAN_KEYS.has(input.key) || typeof input.value !== 'boolean') return { ok: false, error: 'BAD_VALUE' };
+  return { ok: true, key: input.key, value: input.value, source, ...(sourceRef ? { sourceRef } : {}) };
+}
+
+/** Confirmed, not retracted, and not already named by another item's supersedes chain. */
+function activeConfirmations(items: readonly EvidenceItem[], issueIds: Set<string>, key: EvidenceKey): EvidenceItem[] {
+  const mine = items.filter((item) => item.key === key && issueIds.has(item.issueId) && item.confirmed && !item.retractedAt);
+  const byId = new Map(mine.map((item) => [item.evidenceId, item]));
+  const superseded = new Set<string>();
+  const queue: string[] = [];
+  const push = (id: string) => {
+    if (superseded.has(id)) return;
+    superseded.add(id);
+    queue.push(id);
+  };
+  for (const item of mine) {
+    for (const id of item.supersedes) push(id);
+  }
+  while (queue.length > 0) {
+    const id = queue.pop();
+    if (id === undefined) break;
+    const item = byId.get(id);
+    if (!item) continue;
+    for (const child of item.supersedes) push(child);
+  }
+  return mine.filter((item) => !superseded.has(item.evidenceId));
+}
+
+async function openInvestigationId(deps: AppDeps, lotId: string): Promise<string | undefined> {
+  const pointer = await deps.getOpenInvestigationId(lotId);
+  if (pointer) {
+    const stored = await deps.getInvestigation(pointer);
+    if (stored) return stored.investigationId;
+  }
+  const all = await deps.listInvestigations();
+  const found = all.find((item) => item.lotId === lotId && item.status === 'OPEN');
+  return found?.investigationId;
+}
+
+export async function confirmEvidence(
+  input: { issueId: string; key: unknown; value: unknown; source: unknown; sourceRef?: unknown },
+  accountId: string,
+  deps: AppDeps,
+): Promise<ConfirmResult> {
+  const parsed = await parseInput(input, deps);
+  if (!parsed.ok) return parsed;
+
+  const ticket = await deps.getTicket(input.issueId);
+  if (!ticket) return { ok: false, error: 'NOT_STORED' };
+
+  const seen = await loadWorld(deps, deps.nowMs());
+  if (!seen) return { ok: false, error: 'NO_CONFIG' };
+  if (!seen.units.some((unit) => unit.issueIds.includes(input.issueId))) return { ok: false, error: 'NO_UNIT' };
+
+  let evidenceId = '';
+  let previous: EvidenceValue[] = [];
+  let release: (() => Promise<void>) | undefined;
+  try {
+    const unit = seen.units.find((item) => item.issueIds.includes(input.issueId));
+    const lotId = unit && unit.lot.status === 'RESOLVED' ? unit.lot.lotId : undefined;
+    if (lotId) {
+      const investigationId = await openInvestigationId(deps, lotId);
+      if (investigationId) {
+        const owner = randomUUID();
+        const got = await deps.acquireLock(investigationId, owner, deps.nowMs());
+        if (got === 'BUSY') return { ok: false, error: 'BUSY' };
+        release = () => deps.releaseLock(investigationId, owner);
+      }
+    }
+
+    const world = await loadWorld(deps, deps.nowMs());
+    if (!world) return { ok: false, error: 'NO_CONFIG' };
+    const currentUnit = world.units.find((item) => item.issueIds.includes(input.issueId));
+    const currentTicket = await deps.getTicket(input.issueId);
+    if (!currentUnit || !currentTicket) return { ok: false, error: 'NO_UNIT' };
+
+    const nowIso = new Date(deps.nowMs()).toISOString();
+    const active = activeConfirmations(world.extra, new Set(currentUnit.issueIds), parsed.key);
+    const item: EvidenceItem = {
+      evidenceId: hashId('confirm', input.issueId, parsed.key, parsed.value, accountId, nowIso),
+      key: parsed.key,
+      value: parsed.value,
+      issueId: currentTicket.ticket.issueId,
+      ticketKey: currentTicket.ticket.key,
+      source: parsed.source,
+      sourceVersion: 'confirm',
+      observedAt: nowIso,
+      confirmed: true,
+      confirmedBy: accountId,
+      confirmedAt: nowIso,
+      supersedes: active.map((entry) => entry.evidenceId),
+    };
+    if (parsed.sourceRef) item.sourceRef = parsed.sourceRef;
+    await deps.putEvidence(item);
+    evidenceId = item.evidenceId;
+    previous = active.map((entry) => entry.value);
+  } finally {
+    // Recompute takes the same lock. Release first or it would see BUSY and skip the new proposal.
+    if (release) await release();
+  }
+
+  const nowMs = deps.nowMs();
+  await recompute(deps, { nowMs, runAutomatic: true, deadlineMs: nowMs + RECOMPUTE_BUDGET_MS });
+  return { ok: true, evidenceId, previous };
+}

@@ -1,0 +1,138 @@
+import { kvs, WhereConditions } from '@forge/kvs';
+import type {
+  Approval,
+  EvidenceItem,
+  Investigation,
+  Lot,
+  Policy,
+  Proposal,
+} from '../core/index';
+import type { BsConfig } from '../application/config';
+import type { TicketRecord } from '../application/ingest-ticket';
+
+// Every app key starts with this. Bump the version segment if the shape changes.
+const PREFIX = 'bs:v1:';
+
+function storageKey(suffix: string): string {
+  return `${PREFIX}${suffix}`;
+}
+
+type Row<T> = { key: string; value: T };
+
+/** Pages `kvs.query().where('key', beginsWith).cursor().limit(100).getMany()` until the cursor ends. */
+async function listPrefix<T>(suffixPrefix: string): Promise<Row<T>[]> {
+  const prefix = storageKey(suffixPrefix);
+  const rows: Row<T>[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = cursor
+      ? await kvs.query().where('key', WhereConditions.beginsWith(prefix)).cursor(cursor).limit(100).getMany<T>()
+      : await kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100).getMany<T>();
+    for (const row of page.results) {
+      if (typeof row.key === 'string' && row.key.startsWith(prefix)) rows.push({ key: row.key, value: row.value });
+    }
+    if (!page.nextCursor || page.nextCursor === cursor) break;
+    cursor = page.nextCursor;
+  }
+  return rows;
+}
+
+export async function getConfig(): Promise<BsConfig | undefined> {
+  return kvs.get<BsConfig>(storageKey('config'));
+}
+
+export async function setConfig(config: BsConfig): Promise<void> {
+  await kvs.set(storageKey('config'), config);
+}
+
+export async function putLot(lot: Lot): Promise<void> {
+  await kvs.set(storageKey(`lot:${lot.lotId}:${lot.revision}`), lot);
+  await kvs.set(storageKey(`lot-head:${lot.lotId}`), lot.revision);
+}
+
+export async function listCurrentLots(): Promise<Lot[]> {
+  const heads = await listPrefix<string>('lot-head:');
+  const lots: Lot[] = [];
+  const headPrefix = storageKey('lot-head:');
+  for (const head of heads) {
+    const lotId = head.key.slice(headPrefix.length);
+    if (!lotId || typeof head.value !== 'string') continue;
+    const lot = await kvs.get<Lot>(storageKey(`lot:${lotId}:${head.value}`));
+    if (lot) lots.push(lot);
+  }
+  return lots;
+}
+
+export async function putPolicy(policy: Policy): Promise<void> {
+  await kvs.set(storageKey(`policy:${policy.policyId}:${policy.revision}`), policy);
+  await kvs.set(storageKey(`policy-head:${policy.componentFamily}`), {
+    policyId: policy.policyId,
+    revision: policy.revision,
+  });
+}
+
+export async function getActivePolicy(componentFamily: string): Promise<Policy | undefined> {
+  const head = await kvs.get<{ policyId?: string; revision?: string }>(storageKey(`policy-head:${componentFamily}`));
+  if (!head || typeof head.policyId !== 'string' || typeof head.revision !== 'string') return undefined;
+  return kvs.get<Policy>(storageKey(`policy:${head.policyId}:${head.revision}`));
+}
+
+export async function getTicket(issueId: string): Promise<TicketRecord | undefined> {
+  return kvs.get<TicketRecord>(storageKey(`ticket:${issueId}`));
+}
+
+export async function putTicket(record: TicketRecord): Promise<void> {
+  await kvs.set(storageKey(`ticket:${record.ticket.issueId}`), record);
+}
+
+export async function listTickets(): Promise<TicketRecord[]> {
+  const rows = await listPrefix<TicketRecord>('ticket:');
+  return rows.map((row) => row.value);
+}
+
+export async function listExtraEvidence(): Promise<EvidenceItem[]> {
+  const rows = await listPrefix<EvidenceItem>('evidence:');
+  return rows.map((row) => row.value);
+}
+
+export async function putEvidence(item: EvidenceItem): Promise<void> {
+  await kvs.set(storageKey(`evidence:${item.evidenceId}`), item);
+}
+
+export async function getInvestigation(id: string): Promise<Investigation | undefined> {
+  return kvs.get<Investigation>(storageKey(`investigation:${id}`));
+}
+
+export async function putInvestigation(investigation: Investigation): Promise<void> {
+  await kvs.set(storageKey(`investigation:${investigation.investigationId}`), investigation);
+}
+
+export async function getOpenInvestigationId(lotId: string): Promise<string | undefined> {
+  const value = await kvs.get<string>(storageKey(`investigation-by-lot:${lotId}`));
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+export async function setOpenInvestigationId(lotId: string, id: string): Promise<void> {
+  await kvs.set(storageKey(`investigation-by-lot:${lotId}`), id);
+}
+
+export async function listInvestigations(): Promise<Investigation[]> {
+  const rows = await listPrefix<Investigation>('investigation:');
+  return rows.map((row) => row.value).filter((value) => !!value && typeof value.investigationId === 'string');
+}
+
+export async function getProposal(id: string): Promise<Proposal | undefined> {
+  return kvs.get<Proposal>(storageKey(`proposal:${id}`));
+}
+
+export async function putProposal(proposal: Proposal): Promise<void> {
+  await kvs.set(storageKey(`proposal:${proposal.proposalId}`), proposal);
+}
+
+export async function getApproval(proposalId: string): Promise<Approval | undefined> {
+  return kvs.get<Approval>(storageKey(`approval:${proposalId}`));
+}
+
+export async function putApproval(approval: Approval): Promise<void> {
+  await kvs.set(storageKey(`approval:${approval.proposalId}`), approval);
+}

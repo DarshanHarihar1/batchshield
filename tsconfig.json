@@ -5,11 +5,10 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": false,
     "skipLibCheck": true,
     "jsx": "react-jsx",
-    "allowJs": false,
-    "noEmit": true
+    "allowJs": true,
+    "esModuleInterop": true
   },
-  "include": ["packages/core/src", "packages/core/test", "apps/forge/src/**/*.ts", "apps/forge/test"]
+  "include": ["src", "test"]
 }

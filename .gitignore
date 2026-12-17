@@ -1,7 +1,8 @@
 node_modules/
+.forge/
+.vitest/
+.idea/
 .env
 *.log
 dist/
 .DS_Store
-node_modules/
-.vitest/
