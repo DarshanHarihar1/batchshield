@@ -6,7 +6,7 @@ BatchShield reads RMA requests, flags a lot when returns run well above the base
 
 MCP URL: `https://mcp.atlassian.com/forge/0ddb0864-6b8a-4d2e-83fd-db7c52173824`
 
-A site admin enables the tools under Atlassian Administration → Apps → Sites → site → Connected apps.
+A site admin enables the tools once per site: Atlassian Administration → Apps → Sites → (site) → Connected apps → BatchShield → Details → Tools → Enable tools.
 
 The tools run as the person who is signed in. They return nothing that person cannot fully see.
 
