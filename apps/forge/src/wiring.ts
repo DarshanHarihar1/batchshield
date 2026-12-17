@@ -1,0 +1,65 @@
+import { acquireLock, listLedger, putLedger, releaseLock } from './adapters/ces';
+import {
+  canSeeIssue,
+  createIssue,
+  findCommentsByMarker,
+  findIssuesByMarker,
+  findLink,
+  linkIssues,
+  postInternalComment,
+  visibleIssueIds,
+} from './adapters/jira-write';
+import {
+  getActivePolicy,
+  getApproval,
+  getConfig,
+  getInvestigation,
+  getOpenInvestigationId,
+  getProposal,
+  getTicket,
+  listCurrentLots,
+  listExtraEvidence,
+  listInvestigations,
+  listTickets,
+  putApproval,
+  putEvidence,
+  putInvestigation,
+  putProposal,
+  setOpenInvestigationId,
+} from './adapters/kvs';
+import type { AppDeps } from './application/deps';
+
+/** Forge adapters behind the application boundary. Application modules do not import this. */
+export function buildDeps(): AppDeps {
+  return {
+    getConfig,
+    listTickets,
+    getTicket,
+    listExtraEvidence,
+    putEvidence,
+    listCurrentLots,
+    getActivePolicy,
+    getInvestigation,
+    putInvestigation,
+    getOpenInvestigationId,
+    setOpenInvestigationId,
+    listInvestigations,
+    getProposal,
+    putProposal,
+    getApproval,
+    putApproval,
+    listLedger,
+    putLedger,
+    acquireLock,
+    releaseLock,
+    createIssue,
+    findIssuesByMarker,
+    postInternalComment,
+    findCommentsByMarker,
+    linkIssues,
+    findLink,
+    visibleIssueIds,
+    canSeeIssue,
+    nowMs: () => Date.now(),
+  };
+}

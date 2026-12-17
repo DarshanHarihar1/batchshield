@@ -77,6 +77,44 @@ app:
             type: integer
         indexes:
           - investigationId
+      - name: bsledger
+        attributes:
+          investigationId:
+            type: string
+          actionId:
+            type: string
+          kind:
+            type: string
+          status:
+            type: string
+          actionDigest:
+            type: string
+          proposalId:
+            type: string
+          approvalId:
+            type: string
+          actor:
+            type: string
+          actorAccountId:
+            type: string
+          targetIssueId:
+            type: string
+          artifactId:
+            type: string
+          artifactKey:
+            type: string
+          attempts:
+            type: integer
+          updatedAt:
+            type: string
+          lastErrorCode:
+            type: string
+        indexes:
+          - name: by-investigation
+            partition:
+              - investigationId
+            range:
+              - actionId
 resources:
   - key: panel-ui
     path: src/frontend/panel.jsx

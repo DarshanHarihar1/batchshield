@@ -1,144 +1,396 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Button,
-  Code,
   DynamicTable,
+  Form,
   Heading,
+  Label,
+  Lozenge,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalTitle,
+  ModalTransition,
   SectionMessage,
+  Select,
   Stack,
   Text,
+  Textfield,
 } from '@forge/react';
-import { invoke, rovo } from '@forge/bridge';
+import { invoke } from '@forge/bridge';
+
+const KEY_OPTIONS = [
+  { label: 'Serial', value: 'SERIAL' },
+  { label: 'Fault code', value: 'FAULT_CODE' },
+  { label: 'Installer certified', value: 'INSTALLER_CERTIFIED' },
+  { label: 'Physical damage', value: 'PHYSICAL_DAMAGE' },
+  { label: 'Replacement shipped', value: 'REPLACEMENT_SHIPPED' },
+];
+
+const SOURCE_OPTIONS = [
+  { label: 'Agent confirmed', value: 'AGENT_CONFIRMED' },
+  { label: 'Tech inspection', value: 'TECH_INSPECTION' },
+  { label: 'Device log', value: 'DEVICE_LOG' },
+];
+
+const YES_NO = [
+  { label: 'Yes', value: 'yes' },
+  { label: 'No', value: 'no' },
+];
+
+const BOOLEAN_KEYS = new Set(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
+
+function readValue(event) {
+  if (typeof event === 'string') return event;
+  if (event && typeof event === 'object') {
+    if (typeof event.value === 'string') return event.value;
+    if (event.target && typeof event.target.value === 'string') return event.target.value;
+  }
+  return '';
+}
+
+function optionOf(options, value) {
+  return options.find((option) => option.value === value) || null;
+}
+
+function money(cents) {
+  const amount = Number(cents);
+  if (!Number.isFinite(amount)) return '$0';
+  const dollars = amount / 100;
+  const whole = Math.round(dollars);
+  if (Math.abs(dollars - whole) < 0.001) return `$${whole.toLocaleString('en-US')}`;
+  return `$${dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function times(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '—';
+}
+
+function appearance(state) {
+  if (state === 'ELIGIBLE') return 'success';
+  if (state === 'EXCLUDED') return 'removed';
+  if (state === 'NEEDS_EVIDENCE') return 'inprogress';
+  if (state === 'NOT_COVERED') return 'moved';
+  return 'default';
+}
+
+function why(unit) {
+  if (unit.exclusionLabel) return unit.exclusionLabel;
+  if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.length > 0) return unit.reasonCodes.join(', ');
+  if (Array.isArray(unit.missingKeys) && unit.missingKeys.length > 0) return unit.missingKeys.join(', ');
+  return '—';
+}
+
+function evidenceLine(row) {
+  const value = row.value === undefined || row.value === null ? '' : ` ${row.value}`;
+  const source = row.source ? ` · ${row.source}` : '';
+  return `${row.key} ${row.status}${value}${source}`;
+}
+
+function unitSummary(counts) {
+  const parts = [
+    `${counts.eligible} eligible`,
+    `${counts.excluded} excluded`,
+    `${counts.needsEvidence} needs evidence`,
+  ];
+  if (counts.notCovered > 0) parts.push(`${counts.notCovered} not covered`);
+  return `${parts.join(' · ')} — ${counts.units} units · ${counts.requests} requests`;
+}
+
+function headline(signal) {
+  return `${signal.n} units reported ${signal.countRuleKey} · ${signal.shippedUnits} shipped · ${times(signal.multiplier)} expected`;
+}
+
+function statusLine(view) {
+  const remedy = view.plan && Array.isArray(view.plan.remedy) ? view.plan.remedy : [];
+  const notes = remedy.filter((action) => action.kind === 'ROUTE_UNIT').length;
+  const status = view.proposal && view.proposal.status === 'APPROVED_IN_PROGRESS'
+    ? 'Approved · execution in progress'
+    : view.proposal && view.proposal.status === 'PENDING'
+      ? 'Awaiting approval'
+      : 'No routing actions ready';
+  return `${status} · ${notes} routing notes · Proposed estimate ${money(view.money.proposedCents)} · Applied ${money(view.money.appliedCents)} · Under review ${money(view.money.underReviewCents)}`;
+}
+
+function assumption(pricing) {
+  if (!pricing) return '';
+  return `${money(pricing.replacementCents)} replacement incl. truck roll & re-install − ${money(pricing.kitCents)} kit + tech visit = ${money(pricing.perUnitCents)}/unit (estimates)`;
+}
+
+function visibilityWord(value) {
+  return value === 'INTERNAL' ? 'Internal' : 'Restricted project';
+}
 
 const App = () => {
-  const [info, setInfo] = useState(null);
-  const [loadError, setLoadError] = useState('');
-  const [rovoError, setRovoError] = useState('');
-  const [rows, setRows] = useState(null);
-  const [lockError, setLockError] = useState('');
-  const [running, setRunning] = useState(false);
-  const [s8, setS8] = useState(null);
-  const [s8Error, setS8Error] = useState('');
-  const [s8Running, setS8Running] = useState(false);
+  const [view, setView] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [modal, setModal] = useState(null);
+  const [keyName, setKeyName] = useState('INSTALLER_CERTIFIED');
+  const [confirmed, setConfirmed] = useState('');
+  const [source, setSource] = useState('AGENT_CONFIRMED');
+  const [sourceRef, setSourceRef] = useState('');
+  const [formError, setFormError] = useState('');
+  const saving = useRef(false);
+
+  const refresh = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setView(await invoke('bsPanel'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    let cancelled = false;
-    invoke('getInfo')
-      .then((result) => {
-        if (!cancelled) setInfo(result);
-      })
-      .catch((error) => {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
-      });
-    return () => {
-      cancelled = true;
-    };
+    refresh();
   }, []);
 
-  const openAgent = async () => {
-    setRovoError('');
-    try {
-      // ponytail: rovo.isEnabled() returned false on a site where Rovo is on (Dec 17); call open() and surface real errors.
-      await rovo.open({
-        type: 'forge',
-        agentKey: 'bs-agent',
-        agentName: 'BatchShield',
-        prompt: 'Post a test note on this request',
-      });
-    } catch (error) {
-      setRovoError(error instanceof Error ? error.message : String(error));
-    }
+  const openConfirm = (unit) => {
+    setKeyName('INSTALLER_CERTIFIED');
+    setConfirmed('');
+    setSource('AGENT_CONFIRMED');
+    setSourceRef('');
+    setFormError('');
+    setModal({ issueId: unit.canonicalIssueId, serial: unit.serial });
   };
 
-  const runLock = async () => {
-    setRunning(true);
-    setLockError('');
+  const submit = async () => {
+    if (saving.current || !modal) return;
+    if (!keyName || !source || confirmed === '') {
+      setFormError('Choose an evidence item, a value, and a source.');
+      return;
+    }
+    saving.current = true;
     try {
-      const result = await invoke('runLockTest');
-      setRows(Array.isArray(result) ? result : []);
-    } catch (error) {
-      setLockError(error instanceof Error ? error.message : String(error));
+      const value = BOOLEAN_KEYS.has(keyName) ? confirmed === 'yes' : confirmed.trim();
+      const payload = { key: keyName, value, source, issueId: modal.issueId };
+      if (sourceRef.trim()) payload.sourceRef = sourceRef.trim();
+      const result = await invoke('bsConfirm', payload);
+      if (!result || result.ok === false) {
+        setFormError((result && result.error) || 'Confirmation failed');
+        return;
+      }
+      setModal(null);
+      await refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
     } finally {
-      setRunning(false);
+      saving.current = false;
     }
   };
 
-  const runS8 = async () => {
-    setS8Running(true);
-    setS8Error('');
+  const onApprove = async () => {
+    if (!view || !view.proposal || !view.proposal.proposalId) return;
+    setError('');
     try {
-      setS8(await invoke('s8Check'));
-    } catch (error) {
-      setS8Error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setS8Running(false);
+      const result = await invoke('bsApprove', { proposalId: view.proposal.proposalId });
+      await refresh();
+      if (result && result.ok === false) setError(String(result.reason || 'Approval failed'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const userSees = s8 && Array.isArray(s8.userSees) ? s8.userSees.length : 0;
-  const appSees = s8 && Array.isArray(s8.appSees) ? s8.appSees.length : 0;
+  const onContinue = async () => {
+    if (!view || !view.investigationId) return;
+    setError('');
+    try {
+      const result = await invoke('bsContinue', { investigationId: view.investigationId });
+      await refresh();
+      if (result && result.ok === false) setError(String(result.reason || 'Continue failed'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
-  const lastNote = !info?.lastNote
-    ? 'none'
-    : `${info.lastNote.commentId ?? JSON.stringify(info.lastNote)} at ${info.lastNote.at ?? ''}`.trim();
+  const booleanKey = BOOLEAN_KEYS.has(keyName);
+  const units = view && Array.isArray(view.units) ? view.units : [];
 
   return (
     <Stack space="space.200">
       <Heading as="h2">BatchShield</Heading>
-      {loadError ? (
-        <SectionMessage appearance="error" title="Could not load this request">
-          <Text>{loadError}</Text>
+      {view && view.state === 'INVESTIGATION' ? (
+        <Text>{`BatchShield · Last checked ${view.lastCheckedAt}`}</Text>
+      ) : (
+        <Text>BatchShield</Text>
+      )}
+      <Button isDisabled={loading} onClick={refresh}>Refresh</Button>
+      {loading && !view ? <Text>Checking lot signal…</Text> : null}
+      {error ? (
+        <SectionMessage appearance="error" title="Couldn't refresh.">
+          <Text>{error}</Text>
         </SectionMessage>
       ) : null}
-      <Text>Issue: {info ? info.issueKey : 'Loading...'}</Text>
-      <Text>Last note: {info ? lastNote : 'Loading...'}</Text>
-      <Button onClick={openAgent}>Open BatchShield agent</Button>
-      {rovoError ? (
-        <SectionMessage appearance="error" title="Rovo unavailable">
-          <Text>{rovoError}</Text>
-        </SectionMessage>
+
+      {view && view.partial ? (
+        <Stack space="space.100">
+          <SectionMessage appearance="warning">
+            <Text>{`Partial view: ${view.visibleCount} of ${view.totalCount} tickets visible`}</Text>
+            <Text>Approval is disabled in a partial view.</Text>
+          </SectionMessage>
+          <UnitTable units={units} onConfirm={null} />
+        </Stack>
       ) : null}
-      <Button isDisabled={running} onClick={runLock}>Run lock test (S9)</Button>
-      <Button isDisabled={s8Running} onClick={runS8}>S8 check</Button>
-      {s8Error ? (
-        <SectionMessage appearance="error" title="S8 check failed">
-          <Text>{s8Error}</Text>
-        </SectionMessage>
+
+      {view && view.state === 'NO_SIGNAL' ? (
+        <Stack space="space.100">
+          <Heading as="h3">Signal</Heading>
+          <Text>No suspected lot signal yet</Text>
+          {view.signal ? (
+            <Text>{`${view.signal.n} reported · ${view.signal.shippedUnits} shipped · ${times(view.signal.multiplier)} expected · threshold 3 units and 3×`}</Text>
+          ) : null}
+          {view.unit ? <UnitTable units={[view.unit]} onConfirm={null} /> : <Text>No identified units yet</Text>}
+        </Stack>
       ) : null}
-      {s8 ? <Code>{JSON.stringify(s8, null, 2)}</Code> : null}
-      {s8 ? (
-        <Text>{`Partial view: ${userSees} of ${appSees} linked investigation issues visible`}</Text>
+
+      {view && view.state === 'INVESTIGATION' ? (
+        <Stack space="space.200">
+          <Text>{view.investigationKey === 'restricted' ? 'Investigation restricted' : view.investigationKey ? `Investigation ${view.investigationKey}` : 'Investigation not opened'}</Text>
+          <Text>{view.safetyReviewKey === 'restricted' ? 'Safety review restricted' : view.safetyReviewKey ? `Safety review ${view.safetyReviewKey}` : 'Safety review not opened'}</Text>
+          <Text>{`Policy ${view.policyTitle} ${view.policyRevision}`}</Text>
+
+          <Heading as="h3">Signal</Heading>
+          <Text>{headline(view.signal)}</Text>
+          <Text>{`First report ${view.signal.firstReportAt || '—'}`}</Text>
+          <Text>{`Threshold crossed ${view.signal.thresholdCrossedAt || '—'}`}</Text>
+          <Text>{`All ${view.signal.n} units remain in safety scope.`}</Text>
+          {view.siblings.map((item) => (
+            <Text key={item.lotId}>{`Lot ${item.lotId}: ${item.n} of ${item.shipped} · ${times(item.multiplier)} · ${item.status}`}</Text>
+          ))}
+          <Text>Suspected signal, not a confirmed defect.</Text>
+
+          <Heading as="h3">Units</Heading>
+          <Text>{unitSummary(view.counts)}</Text>
+          <UnitTable units={units} onConfirm={openConfirm} />
+          {view.unresolvedCount > 0 ? (
+            <Text>{`${view.unresolvedCount} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} identification. Not counted.`}</Text>
+          ) : null}
+
+          <Heading as="h3">Repair-routing plan</Heading>
+          {view.busy ? <Text>This investigation is busy. Refresh in a moment.</Text> : null}
+          <Text>{statusLine(view)}</Text>
+          <Text>{assumption(view.pricing)}</Text>
+          {view.underReview.map((unit) => (
+            <SectionMessage key={unit.unitId} appearance="warning" title={`Guidance under review — ${unit.serial}`}>
+              <Text>{Array.isArray(unit.reasonCodes) ? unit.reasonCodes.join(', ') : ''}</Text>
+            </SectionMessage>
+          ))}
+          {view.plan.remedy.map((action) => (
+            <Stack key={action.actionId} space="space.050">
+              <Text>{`${action.kind} · ${action.serial || '—'} · ${action.targetTicketKey || '—'} · ${visibilityWord(action.visibility)}`}</Text>
+              <Text>{action.body}</Text>
+            </Stack>
+          ))}
+          {view.canApprove ? (
+            <Button onClick={onApprove}>{`Approve ${view.plan.remedy.length} actions`}</Button>
+          ) : null}
+          {view.canContinue ? <Button onClick={onContinue}>Continue</Button> : null}
+          {!view.canApprove && !view.canContinue && view.plan.remedy.length > 0 ? (
+            <Text>Only the policy approver can approve this plan.</Text>
+          ) : null}
+          {!view.canApprove && !view.canContinue && view.plan.remedy.length === 0 ? (
+            <Text>No routing actions ready.</Text>
+          ) : null}
+        </Stack>
       ) : null}
-      {lockError ? (
-        <SectionMessage appearance="error" title="Lock test failed">
-          <Text>{lockError}</Text>
-        </SectionMessage>
-      ) : null}
-      {rows ? (
-        <DynamicTable
-          label="Lock test results"
-          head={{
-            cells: [
-              { key: 'step', content: 'Step' },
-              { key: 'expected', content: 'Expected' },
-              { key: 'actual', content: 'Actual' },
-              { key: 'pass', content: 'Pass' },
-            ],
-          }}
-          rows={rows.map((row, index) => ({
-            key: `lock-${index}`,
-            cells: [
-              { key: 'step', content: String(row.step) },
-              { key: 'expected', content: String(row.expected) },
-              { key: 'actual', content: String(row.actual) },
-              { key: 'pass', content: row.pass ? 'pass' : 'fail' },
-            ],
-          }))}
-        />
-      ) : null}
+
+      <ModalTransition>
+        {modal ? (
+          <Modal onClose={() => setModal(null)} title={`Confirm / correct ${modal.serial}`}>
+            <Form onSubmit={submit}>
+              <ModalHeader>
+                <ModalTitle>Confirm / correct</ModalTitle>
+              </ModalHeader>
+              <ModalBody>
+                <Stack space="space.100">
+                  <Label labelFor="bs-evidence-key">Evidence item</Label>
+                  <Select
+                    id="bs-evidence-key"
+                    options={KEY_OPTIONS}
+                    value={optionOf(KEY_OPTIONS, keyName)}
+                    onChange={(next) => {
+                      setKeyName(readValue(next));
+                      setConfirmed('');
+                    }}
+                  />
+                  <Label labelFor="bs-evidence-value">Confirmed value</Label>
+                  {booleanKey ? (
+                    <Select
+                      id="bs-evidence-value"
+                      options={YES_NO}
+                      value={optionOf(YES_NO, confirmed)}
+                      onChange={(next) => setConfirmed(readValue(next))}
+                    />
+                  ) : (
+                    <Textfield id="bs-evidence-value" value={confirmed} onChange={(event) => setConfirmed(readValue(event))} />
+                  )}
+                  <Label labelFor="bs-evidence-source">Verification source</Label>
+                  <Select
+                    id="bs-evidence-source"
+                    options={SOURCE_OPTIONS}
+                    value={optionOf(SOURCE_OPTIONS, source)}
+                    onChange={(next) => setSource(readValue(next))}
+                  />
+                  <Label labelFor="bs-evidence-ref">Source reference</Label>
+                  <Textfield id="bs-evidence-ref" value={sourceRef} onChange={(event) => setSourceRef(readValue(event))} />
+                  {formError ? <Text>{formError}</Text> : null}
+                </Stack>
+              </ModalBody>
+              <ModalFooter>
+                <Button onClick={submit}>Save confirmation</Button>
+              </ModalFooter>
+            </Form>
+          </Modal>
+        ) : null}
+      </ModalTransition>
     </Stack>
   );
 };
+
+function UnitTable({ units, onConfirm }) {
+  return (
+    <DynamicTable
+      label="Units"
+      head={{
+        cells: [
+          { key: 'serial', content: 'Serial' },
+          { key: 'state', content: 'State' },
+          { key: 'why', content: 'Why' },
+          { key: 'guidance', content: 'Guidance' },
+          { key: 'confirm', content: 'Confirm / correct' },
+        ],
+      }}
+      rows={units.map((unit) => ({
+        key: unit.serial,
+        cells: [
+          {
+            key: 'serial',
+            content: (
+              <Stack space="space.050">
+                <Text>{unit.serial}</Text>
+                {Array.isArray(unit.evidence) ? unit.evidence.map((row) => (
+                  <Text key={row.key}>{evidenceLine(row)}</Text>
+                )) : null}
+              </Stack>
+            ),
+          },
+          { key: 'state', content: <Lozenge appearance={appearance(unit.state)}>{unit.state}</Lozenge> },
+          { key: 'why', content: why(unit) },
+          { key: 'guidance', content: unit.guidance || '—' },
+          {
+            key: 'confirm',
+            content: onConfirm ? <Button onClick={() => onConfirm(unit)}>Confirm / correct</Button> : '—',
+          },
+        ],
+      }))}
+    />
+  );
+}
 
 ForgeReconciler.render(
   <React.StrictMode>

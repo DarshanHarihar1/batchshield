@@ -3,6 +3,8 @@ import { getConfig, getTicket, putTicket } from './adapters/kvs';
 import { readIssueForIntake } from './adapters/jira';
 import type { BsConfig } from './application/config';
 import { ingestTicket, type IngestDeps } from './application/ingest-ticket';
+import { recompute } from './application/recompute';
+import { buildDeps } from './wiring';
 
 type IssueEvent = {
   issue?: {
@@ -63,6 +65,10 @@ export async function onIssueEvent(event: IssueEvent | undefined): Promise<void>
       reason: result.reason ?? null,
       ms: Date.now() - started,
     }));
+    if (result.outcome === 'STORED') {
+      const now = Date.now();
+      await recompute(buildDeps(), { nowMs: now, runAutomatic: true, deadlineMs: started + 22_000 }); // ponytail: assume the 25 s function cap; leftovers resume on the next recompute
+    }
   } catch (error) {
     console.log(JSON.stringify({ bs: 'intake', key, error: errorText(error) }));
   }

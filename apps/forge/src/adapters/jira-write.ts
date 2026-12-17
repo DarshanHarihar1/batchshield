@@ -1,0 +1,276 @@
+import api, { route } from '@forge/api';
+import { HttpStatusError } from '../application/http-error';
+import type { AsWho, IssueDraft, MarkerSearch } from '../application/deps';
+
+type RoutePath = ReturnType<typeof route>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseBody(text: string): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function errorDetail(body: unknown): string {
+  if (!isRecord(body)) return '';
+  const messages = body.errorMessages;
+  if (!Array.isArray(messages)) return '';
+  return messages.filter((item): item is string => typeof item === 'string').join('; ');
+}
+
+function client(as: AsWho) {
+  return as === 'app' ? api.asApp() : api.asUser();
+}
+
+async function call(as: AsWho, method: string, path: RoutePath, payload?: unknown): Promise<{ status: number; body: unknown }> {
+  const response = await client(as).requestJira(path, {
+    method,
+    headers: {
+      Accept: 'application/json',
+      ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  });
+  const text = await response.text();
+  return { status: response.status, body: parseBody(text) };
+}
+
+function reject(status: number, body: unknown): HttpStatusError {
+  const detail = errorDetail(body);
+  return new HttpStatusError(status, detail ? `Jira ${status}: ${detail}` : `Jira ${status}`);
+}
+
+function marker(actionId: string): string {
+  return `[BS:${actionId}]`;
+}
+
+function jqlString(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** One ADF paragraph per line. The marker lives in the plain text. */
+function adfDoc(body: string): { type: 'doc'; version: 1; content: unknown[] } {
+  const lines = body.split('\n');
+  return {
+    type: 'doc',
+    version: 1,
+    content: lines.map((line) => ({
+      type: 'paragraph',
+      content: line.length > 0 ? [{ type: 'text', text: line }] : [],
+    })),
+  };
+}
+
+function adfText(node: unknown): string {
+  if (typeof node === 'string') return node;
+  if (typeof node === 'number' && Number.isFinite(node)) return String(node);
+  if (Array.isArray(node)) return node.map((child) => adfText(child)).join('');
+  if (!isRecord(node)) return '';
+  if (node.type === 'text' && typeof node.text === 'string') return node.text;
+  if (!Array.isArray(node.content)) return '';
+  const children = node.content.map((child) => adfText(child));
+  if (node.type === 'paragraph' || node.type === 'heading') return children.join('');
+  return children.join('\n');
+}
+
+function idOf(value: unknown): string {
+  if (typeof value === 'string' && value.length > 0) return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+export async function createIssue(as: AsWho, draft: IssueDraft): Promise<{ id: string; key: string }> {
+  const got = await call(as, 'POST', route`/rest/api/3/issue`, {
+    fields: {
+      project: { key: draft.projectKey },
+      issuetype: { name: draft.issueTypeName },
+      summary: draft.summary,
+      description: adfDoc(draft.body),
+    },
+  });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const id = isRecord(got.body) ? idOf(got.body.id) : '';
+  const key = isRecord(got.body) && typeof got.body.key === 'string' ? got.body.key : '';
+  if (!id || !key) throw new Error('Jira issue create returned no id');
+  return { id, key };
+}
+
+export async function findIssuesByMarker(as: AsWho, projectKey: string, actionId: string): Promise<MarkerSearch> {
+  const jql = `project = ${jqlString(projectKey)} AND description ~ ${jqlString(actionId)}`;
+  const found: { id: string; key: string }[] = [];
+  let token = '';
+  const needle = marker(actionId);
+  for (let page = 0; page < 100; page++) {
+    let got: { status: number; body: unknown };
+    try {
+      got = await call(as, 'POST', route`/rest/api/3/search/jql`, {
+        jql,
+        maxResults: 100,
+        fields: ['description'],
+        ...(token ? { nextPageToken: token } : {}),
+      });
+    } catch {
+      return { complete: false, found };
+    }
+    if (got.status < 200 || got.status >= 300) return { complete: false, found };
+    const issues = isRecord(got.body) && Array.isArray(got.body.issues) ? got.body.issues : [];
+    for (const issue of issues) {
+      if (!isRecord(issue)) continue;
+      const id = idOf(issue.id);
+      const key = typeof issue.key === 'string' ? issue.key : '';
+      const fields = isRecord(issue.fields) ? issue.fields : {};
+      const text = adfText(fields.description);
+      if (id && text.includes(needle)) found.push({ id, key });
+    }
+    const next = isRecord(got.body) && typeof got.body.nextPageToken === 'string' ? got.body.nextPageToken : '';
+    const isLast = isRecord(got.body) && got.body.isLast === true;
+    if (isLast || !next || next === token) return { complete: true, found };
+    token = next;
+  }
+  return { complete: false, found };
+}
+
+function actionIdIn(body: string): string {
+  const match = /\[BS:([^\]]+)\]/.exec(body);
+  return match && match[1] ? match[1] : '';
+}
+
+export async function postInternalComment(issueId: string, body: string): Promise<{ id: string }> {
+  const got = await call('user', 'POST', route`/rest/servicedeskapi/request/${issueId}/comment`, {
+    body,
+    public: false,
+  });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const id = isRecord(got.body) ? idOf(got.body.id) : '';
+  if (!id) throw new Error('Jira comment create returned no id');
+  const actionId = actionIdIn(body);
+  if (actionId) {
+    try {
+      const put = await call(
+        'user',
+        'PUT',
+        route`/rest/api/3/issue/${issueId}/comment/${id}/properties/batchshield.actionId`,
+        { actionId },
+      );
+      if (put.status < 200 || put.status >= 300) {
+        console.log(JSON.stringify({ bs: 'comment-property', issueId, id, status: put.status }));
+      }
+    } catch (error) {
+      console.log(JSON.stringify({
+        bs: 'comment-property',
+        issueId,
+        id,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }
+  return { id };
+}
+
+export async function findCommentsByMarker(as: AsWho, issueId: string, actionId: string): Promise<MarkerSearch> {
+  const found: { id: string }[] = [];
+  const needle = marker(actionId);
+  let startAt = 0;
+  for (let page = 0; page < 100; page++) {
+    let got: { status: number; body: unknown };
+    try {
+      got = await call(as, 'GET', route`/rest/api/2/issue/${issueId}/comment?startAt=${startAt}&maxResults=${100}`);
+    } catch {
+      return { complete: false, found };
+    }
+    if (got.status < 200 || got.status >= 300) return { complete: false, found };
+    const comments = isRecord(got.body) && Array.isArray(got.body.comments) ? got.body.comments : [];
+    for (const comment of comments) {
+      if (!isRecord(comment)) continue;
+      const id = idOf(comment.id);
+      const text = typeof comment.body === 'string' ? comment.body : adfText(comment.body);
+      if (id && text.includes(needle)) found.push({ id });
+    }
+    const total = isRecord(got.body) && typeof got.body.total === 'number' ? got.body.total : startAt + comments.length;
+    startAt += comments.length;
+    if (comments.length === 0 || startAt >= total) return { complete: true, found };
+  }
+  return { complete: false, found };
+}
+
+export async function findLink(as: AsWho, issueId: string, otherIssueId: string): Promise<MarkerSearch> {
+  let got: { status: number; body: unknown };
+  try {
+    got = await call(as, 'GET', route`/rest/api/3/issue/${issueId}?fields=issuelinks`);
+  } catch {
+    return { complete: false, found: [] };
+  }
+  if (got.status < 200 || got.status >= 300) return { complete: false, found: [] };
+  const fields = isRecord(got.body) && isRecord(got.body.fields) ? got.body.fields : {};
+  const links = Array.isArray(fields.issuelinks) ? fields.issuelinks : [];
+  const found: { id: string }[] = [];
+  for (const link of links) {
+    if (!isRecord(link)) continue;
+    const id = idOf(link.id);
+    const inward = isRecord(link.inwardIssue) ? idOf(link.inwardIssue.id) : '';
+    const outward = isRecord(link.outwardIssue) ? idOf(link.outwardIssue.id) : '';
+    if (id && (inward === otherIssueId || outward === otherIssueId)) found.push({ id });
+  }
+  return { complete: true, found };
+}
+
+export async function linkIssues(inwardId: string, outwardId: string): Promise<{ id: string }> {
+  const got = await call('app', 'POST', route`/rest/api/3/issueLink`, {
+    type: { name: 'Relates' },
+    inwardIssue: { id: inwardId },
+    outwardIssue: { id: outwardId },
+  });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const looked = await findLink('app', inwardId, outwardId);
+  if (!looked.complete || looked.found.length !== 1) throw new Error('link id not found after create');
+  const id = looked.found[0]?.id;
+  if (!id) throw new Error('link id not found after create');
+  return { id };
+}
+
+function chunkJql(ids: string[]): string {
+  const parts = ids.map((id) => (/^\d+$/.test(id) ? id : jqlString(id)));
+  return `id in (${parts.join(',')})`;
+}
+
+export async function visibleIssueIds(issueIds: string[]): Promise<Set<string>> {
+  const visible = new Set<string>();
+  const unique = [...new Set(issueIds.filter((id) => id.length > 0))];
+  for (let index = 0; index < unique.length; index += 50) {
+    const chunk = unique.slice(index, index + 50);
+    let token = '';
+    for (let page = 0; page < 100; page++) {
+      const got = await call('user', 'POST', route`/rest/api/3/search/jql`, {
+        jql: chunkJql(chunk),
+        maxResults: 100,
+        fields: ['id'],
+        ...(token ? { nextPageToken: token } : {}),
+      });
+      if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+      const issues = isRecord(got.body) && Array.isArray(got.body.issues) ? got.body.issues : [];
+      for (const issue of issues) {
+        if (!isRecord(issue)) continue;
+        const id = idOf(issue.id);
+        if (id) visible.add(id);
+      }
+      const next = isRecord(got.body) && typeof got.body.nextPageToken === 'string' ? got.body.nextPageToken : '';
+      const isLast = isRecord(got.body) && got.body.isLast === true;
+      if (isLast || !next || next === token) break;
+      token = next;
+    }
+  }
+  return visible;
+}
+
+export async function canSeeIssue(issueId: string): Promise<boolean> {
+  const got = await call('user', 'GET', route`/rest/api/3/issue/${issueId}?fields=id`);
+  if (got.status === 200) return true;
+  if (got.status >= 500) throw reject(got.status, got.body);
+  return false;
+}

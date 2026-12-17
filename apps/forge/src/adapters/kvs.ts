@@ -1,5 +1,12 @@
 import { kvs, WhereConditions } from '@forge/kvs';
-import type { EvidenceItem, Lot, Policy } from '../../../../packages/core/src/index';
+import type {
+  Approval,
+  EvidenceItem,
+  Investigation,
+  Lot,
+  Policy,
+  Proposal,
+} from '../../../../packages/core/src/index';
 import type { BsConfig } from '../application/config';
 import type { TicketRecord } from '../application/ingest-ticket';
 
@@ -83,8 +90,49 @@ export async function listTickets(): Promise<TicketRecord[]> {
   return rows.map((row) => row.value);
 }
 
-/** Confirmations land under `evidence:` on day 4. Empty until then. */
 export async function listExtraEvidence(): Promise<EvidenceItem[]> {
   const rows = await listPrefix<EvidenceItem>('evidence:');
   return rows.map((row) => row.value);
+}
+
+export async function putEvidence(item: EvidenceItem): Promise<void> {
+  await kvs.set(storageKey(`evidence:${item.evidenceId}`), item);
+}
+
+export async function getInvestigation(id: string): Promise<Investigation | undefined> {
+  return kvs.get<Investigation>(storageKey(`investigation:${id}`));
+}
+
+export async function putInvestigation(investigation: Investigation): Promise<void> {
+  await kvs.set(storageKey(`investigation:${investigation.investigationId}`), investigation);
+}
+
+export async function getOpenInvestigationId(lotId: string): Promise<string | undefined> {
+  const value = await kvs.get<string>(storageKey(`investigation-by-lot:${lotId}`));
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+export async function setOpenInvestigationId(lotId: string, id: string): Promise<void> {
+  await kvs.set(storageKey(`investigation-by-lot:${lotId}`), id);
+}
+
+export async function listInvestigations(): Promise<Investigation[]> {
+  const rows = await listPrefix<Investigation>('investigation:');
+  return rows.map((row) => row.value).filter((value) => !!value && typeof value.investigationId === 'string');
+}
+
+export async function getProposal(id: string): Promise<Proposal | undefined> {
+  return kvs.get<Proposal>(storageKey(`proposal:${id}`));
+}
+
+export async function putProposal(proposal: Proposal): Promise<void> {
+  await kvs.set(storageKey(`proposal:${proposal.proposalId}`), proposal);
+}
+
+export async function getApproval(proposalId: string): Promise<Approval | undefined> {
+  return kvs.get<Approval>(storageKey(`approval:${proposalId}`));
+}
+
+export async function putApproval(approval: Approval): Promise<void> {
+  await kvs.set(storageKey(`approval:${approval.proposalId}`), approval);
 }

@@ -14,6 +14,7 @@ import { invoke } from '@forge/bridge';
 
 const App = () => {
   const [projectKey, setProjectKey] = useState('RMA');
+  const [investigationProjectKey, setInvestigationProjectKey] = useState('BSI');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
 
@@ -28,13 +29,10 @@ const App = () => {
     }
   };
 
-  const onKey = (event) => {
-    if (typeof event === 'string') {
-      setProjectKey(event);
-      return;
-    }
+  const readField = (event) => {
+    if (typeof event === 'string') return event;
     const value = event && event.target ? event.target.value : '';
-    setProjectKey(typeof value === 'string' ? value : '');
+    return typeof value === 'string' ? value : '';
   };
 
   const missing = result && Array.isArray(result.missingFields) ? result.missingFields : [];
@@ -45,8 +43,10 @@ const App = () => {
     <Stack space="space.200">
       <Heading as="h1">BatchShield setup</Heading>
       <Label labelFor="bs-project-key">Project key</Label>
-      <Textfield id="bs-project-key" value={projectKey} onChange={onKey} />
-      <Button isDisabled={loading} onClick={() => run('bsConfigure', { projectKey })}>
+      <Textfield id="bs-project-key" value={projectKey} onChange={(event) => setProjectKey(readField(event))} />
+      <Label labelFor="bs-inv-key">Investigation project key</Label>
+      <Textfield id="bs-inv-key" value={investigationProjectKey} onChange={(event) => setInvestigationProjectKey(readField(event))} />
+      <Button isDisabled={loading} onClick={() => run('bsConfigure', { projectKey, investigationProjectKey })}>
         Configure
       </Button>
       <Button isDisabled={loading} onClick={() => run('bsLoadDemoLots')}>

@@ -12,6 +12,8 @@ export type BsConfig = {
   mapping: FieldMapping;
   requestTypeFieldId?: string;
   faultCodes: FaultCodeOption[];
+  /** Project that holds investigation and safety-review issues. Default BSI. */
+  investigationProjectKey?: string;
 };
 
 /** Screen names on the demo site, in the order the setup page lists misses. */
@@ -78,5 +80,6 @@ export async function detectConfig(projectId: string, deps: DetectDeps): Promise
   };
   const requestTypeFieldId = ids[REQUEST_TYPE_FIELD_NAME];
   if (requestTypeFieldId) config.requestTypeFieldId = requestTypeFieldId;
+  if (existing && existing.investigationProjectKey) config.investigationProjectKey = existing.investigationProjectKey;
   return config;
 }
