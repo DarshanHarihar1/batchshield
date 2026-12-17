@@ -24,6 +24,7 @@ export type RequestTypeInfo = {
   id: string;
   name: string;
   groupIds: string[];
+  portalId?: string;
 };
 
 export type ReadinessDeps = {

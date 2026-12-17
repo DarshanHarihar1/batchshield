@@ -12,6 +12,7 @@ import ForgeReconciler, {
   Text,
   TextArea,
   Textfield,
+  UserPicker,
 } from '@forge/react';
 import { invoke, rovo } from '@forge/bridge';
 
@@ -19,6 +20,11 @@ function readField(event) {
   if (typeof event === 'string') return event;
   const value = event && event.target ? event.target.value : '';
   return typeof value === 'string' ? value : '';
+}
+
+function accountIdFromPicker(user) {
+  if (!user || typeof user !== 'object') return '';
+  return typeof user.id === 'string' ? user.id : '';
 }
 
 function errorText(error) {
@@ -53,16 +59,32 @@ const App = () => {
   const [revision, setRevision] = useState('');
   const [reviewDueAt, setReviewDueAt] = useState('');
   const [policyStatus, setPolicyStatus] = useState('');
-  // Text fields are uncontrolled (controlled UI Kit fields drop keystrokes); remount them when saved values load.
+  // Text fields and user pickers are uncontrolled (controlled UI Kit fields drop keystrokes); remount them when saved values load.
   const [policyLoads, setPolicyLoads] = useState(0);
   const [demoProgress, setDemoProgress] = useState('0 of 8 requests');
   const [demoStatus, setDemoStatus] = useState('Not started');
   const [investigationKey, setInvestigationKey] = useState('');
   const [safetyReviewKey, setSafetyReviewKey] = useState('');
+  const [portalUrl, setPortalUrl] = useState('');
+  const [portalState, setPortalState] = useState('idle');
   const [unresolved, setUnresolved] = useState([]);
   const [advanced, setAdvanced] = useState(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [provisionSteps, setProvisionSteps] = useState([]);
   const [provisionError, setProvisionError] = useState('');
+
+  const loadPortal = async (key) => {
+    setPortalState('loading');
+    try {
+      const result = await invoke('bsPortalRequest', { projectKey: key });
+      const url = result && typeof result.url === 'string' ? result.url : '';
+      setPortalUrl(url);
+      setPortalState(url ? 'ready' : 'missing');
+    } catch {
+      setPortalUrl('');
+      setPortalState('missing');
+    }
+  };
 
   const refreshLists = async (keys) => {
     const project = keys && keys.projectKey ? keys.projectKey : projectKey;
@@ -103,8 +125,10 @@ const App = () => {
       .then((state) => {
         if (!live || !state) return;
         setDemoProgress(`${state.done} of 8 requests`);
-        if (state.ready) setDemoStatus('Demo ready');
-        else if (state.done > 0) setDemoStatus('Demo run started. Start or resume demo run to finish it.');
+        if (state.ready) {
+          setDemoStatus('Demo ready');
+          if (live) loadPortal(projectKey);
+        } else if (state.done > 0) setDemoStatus('Demo run started. Start or resume demo run to finish it.');
       })
       .catch(() => {});
     refreshLists().catch((error) => {
@@ -216,6 +240,8 @@ const App = () => {
     setDemoStatus('Starting demo run');
     setInvestigationKey('');
     setSafetyReviewKey('');
+    setPortalUrl('');
+    setPortalState('idle');
     let last = '';
     for (let i = 0; i < 40; i++) {
       let result;
@@ -238,6 +264,7 @@ const App = () => {
         setInvestigationKey(typeof result.investigationKey === 'string' ? result.investigationKey : '');
         setSafetyReviewKey(typeof result.safetyReviewKey === 'string' ? result.safetyReviewKey : '');
         await refreshLists();
+        await loadPortal(projectKey);
         return;
       }
       const confirmed = result && typeof result.confirmed === 'number' ? result.confirmed : 0;
@@ -267,6 +294,8 @@ const App = () => {
         setDemoProgress('0 of 8 requests');
         setInvestigationKey('');
         setSafetyReviewKey('');
+        setPortalUrl('');
+        setPortalState('idle');
         await refreshLists();
         return;
       }
@@ -338,26 +367,6 @@ const App = () => {
         </Stack>
       ))}
 
-      <Heading as="h2">Lots and policy</Heading>
-      <Label labelFor="bs-lots-csv">Lots CSV</Label>
-      <TextArea id="bs-lots-csv" defaultValue={csv} onChange={(event) => setCsv(readField(event))} />
-      <Button isDisabled={busy} onClick={importCsv}>Import</Button>
-      {importStatus ? <Text>{importStatus}</Text> : null}
-      <Label labelFor="bs-approver">Approver account id</Label>
-      <Textfield id="bs-approver" key={`bs-approver-${policyLoads}`} defaultValue={approverAccountId} onChange={(event) => setApproverAccountId(readField(event))} />
-      <Label labelFor="bs-owner">Owner account id</Label>
-      <Textfield id="bs-owner" key={`bs-owner-${policyLoads}`} defaultValue={ownerAccountId} onChange={(event) => setOwnerAccountId(readField(event))} />
-      <Label labelFor="bs-reviewer">Safety reviewer account id</Label>
-      <Textfield id="bs-reviewer" key={`bs-reviewer-${policyLoads}`} defaultValue={safetyReviewerAccountId} onChange={(event) => setSafetyReviewerAccountId(readField(event))} />
-      <Label labelFor="bs-sop">SOP title</Label>
-      <Textfield id="bs-sop" key={`bs-sop-${policyLoads}`} defaultValue={sopTitle} onChange={(event) => setSopTitle(readField(event))} />
-      <Label labelFor="bs-revision">Revision</Label>
-      <Textfield id="bs-revision" key={`bs-revision-${policyLoads}`} defaultValue={revision} onChange={(event) => setRevision(readField(event))} />
-      <Label labelFor="bs-review-due">Review due date (YYYY-MM-DD)</Label>
-      <Textfield id="bs-review-due" key={`bs-review-due-${policyLoads}`} defaultValue={reviewDueAt} onChange={(event) => setReviewDueAt(readField(event))} />
-      <Button isDisabled={busy} onClick={save}>Save</Button>
-      {policyStatus ? <Text>{policyStatus}</Text> : null}
-
       <Heading as="h2">Demo</Heading>
       <Text>{demoProgress}</Text>
       <Text>{demoStatus}</Text>
@@ -371,21 +380,77 @@ const App = () => {
           {safetyReviewKey ? (
             <Link href={`/browse/${safetyReviewKey}`}>{`Safety review ${safetyReviewKey}`}</Link>
           ) : null}
+          {portalUrl ? <Link href={portalUrl}>Open the RMA request form</Link> : null}
+          {portalState === 'loading' ? <Text>Loading the portal form…</Text> : null}
+          {portalState === 'missing' ? <Text>The portal form is not available yet.</Text> : null}
+          <Text>Suggested request: a new serial in lot B26-09 (e.g. VH3-B2609-00431), fault E-RLY-07, installer certified yes.</Text>
+          <Text>What should change: the lot count goes up by one and this request is not labelled Demo data.</Text>
         </Stack>
       ) : null}
       <Button isDisabled={busy} onClick={cleanDemo}>Clean up demo run</Button>
+
+      <Heading as="h2">Lots and policy</Heading>
+      <Text>The demo loads sample lots. Importing replaces them.</Text>
+      <Label labelFor="bs-lots-csv">Lots CSV</Label>
+      <TextArea id="bs-lots-csv" defaultValue={csv} onChange={(event) => setCsv(readField(event))} />
+      <Button isDisabled={busy} onClick={importCsv}>Import</Button>
+      {importStatus ? <Text>{importStatus}</Text> : null}
+      <UserPicker
+        key={`bs-approver-${policyLoads}`}
+        label="Approver"
+        name="bs-approver"
+        placeholder="Select a person"
+        {...(approverAccountId ? { defaultValue: approverAccountId } : {})}
+        onChange={(user) => setApproverAccountId(accountIdFromPicker(user))}
+      />
+      <UserPicker
+        key={`bs-owner-${policyLoads}`}
+        label="Owner"
+        name="bs-owner"
+        placeholder="Select a person"
+        {...(ownerAccountId ? { defaultValue: ownerAccountId } : {})}
+        onChange={(user) => setOwnerAccountId(accountIdFromPicker(user))}
+      />
+      <UserPicker
+        key={`bs-reviewer-${policyLoads}`}
+        label="Safety reviewer"
+        name="bs-reviewer"
+        placeholder="Select a person"
+        {...(safetyReviewerAccountId ? { defaultValue: safetyReviewerAccountId } : {})}
+        onChange={(user) => setSafetyReviewerAccountId(accountIdFromPicker(user))}
+      />
+      <Label labelFor="bs-sop">SOP title</Label>
+      <Textfield id="bs-sop" key={`bs-sop-${policyLoads}`} defaultValue={sopTitle} onChange={(event) => setSopTitle(readField(event))} />
+      <Label labelFor="bs-revision">Revision</Label>
+      <Textfield id="bs-revision" key={`bs-revision-${policyLoads}`} defaultValue={revision} onChange={(event) => setRevision(readField(event))} />
+      <Label labelFor="bs-review-due">Review due date (YYYY-MM-DD)</Label>
+      <Textfield id="bs-review-due" key={`bs-review-due-${policyLoads}`} defaultValue={reviewDueAt} onChange={(event) => setReviewDueAt(readField(event))} />
+      <Button isDisabled={busy} onClick={save}>Save</Button>
+      {policyStatus ? <Text>{policyStatus}</Text> : null}
+
+      <Heading as="h2">Advanced</Heading>
+      <Button isDisabled={busy} onClick={() => setShowAdvanced((open) => !open)}>
+        {showAdvanced ? 'Hide advanced tools' : 'Show advanced tools'}
+      </Button>
+      {showAdvanced ? (
+        <Stack space="space.100">
+          <Button isDisabled={busy} onClick={configure}>Configure</Button>
+          <Button isDisabled={busy} onClick={createForm}>Create intake form</Button>
+          <Button isDisabled={busy} onClick={reingest}>Re-ingest all</Button>
+          <Button isDisabled={busy} onClick={showState}>Show state</Button>
+          {advanced !== null ? <Code>{JSON.stringify(advanced, null, 2) ?? ''}</Code> : null}
+        </Stack>
+      ) : null}
+
+      <Heading as="h2">Use BatchShield from Claude, Cursor or Rovo Studio (MCP)</Heading>
+      <Text>{'A site admin enables the tools once: Atlassian Administration → Apps → Sites → <site> → Connected apps → BatchShield → Details → Tools → Enable tools.'}</Text>
+      <Text>https://mcp.atlassian.com/forge/0ddb0864-6b8a-4d2e-83fd-db7c52173824</Text>
+      <Text>The panel works without it.</Text>
 
       <Heading as="h2">Unresolved requests</Heading>
       {unresolved.length === 0 ? <Text>No unresolved requests</Text> : unresolved.map((row) => (
         <Text key={row.key}>{`${row.key}: ${row.reason}`}</Text>
       ))}
-
-      <Heading as="h2">Advanced</Heading>
-      <Button isDisabled={busy} onClick={configure}>Configure</Button>
-      <Button isDisabled={busy} onClick={createForm}>Create intake form</Button>
-      <Button isDisabled={busy} onClick={reingest}>Re-ingest all</Button>
-      <Button isDisabled={busy} onClick={showState}>Show state</Button>
-      {advanced !== null ? <Code>{JSON.stringify(advanced, null, 2) ?? ''}</Code> : null}
     </Stack>
   );
 };

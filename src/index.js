@@ -2,6 +2,7 @@ import api, { route } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { validateLots } from './core/index';
 import { findFieldIdsByName, getFieldOptions, searchIssueIds } from './adapters/jira';
+import { serviceDeskForDemo } from './adapters/setup-jira';
 import {
   getActivePolicy,
   getConfig,
@@ -24,6 +25,7 @@ import { savePolicy } from './application/policy-edit';
 import { ingestTicket } from './application/ingest-ticket';
 import { advanceProvision } from './application/provision';
 import { loadReadiness } from './application/readiness';
+import { loadPortalRequest } from './application/setup-guide';
 import { recompute } from './application/recompute';
 import { ensureSignalFilter } from './application/signal-filter';
 import { listUnresolved } from './application/unresolved';
@@ -170,6 +172,12 @@ setupOnly('bsConfigure', async ({ payload }) => {
     ...(filter ? { filter } : {}),
     ...(filterError ? { filterError } : {}),
   };
+});
+
+setupOnly('bsPortalRequest', async ({ payload }) => {
+  const body = payloadOf(payload);
+  const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
+  return loadPortalRequest(projectKey, { serviceDesk: serviceDeskForDemo });
 });
 
 setupOnly('bsReadiness', async ({ payload, context }) => {
