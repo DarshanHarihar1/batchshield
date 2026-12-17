@@ -520,10 +520,29 @@ export async function createProject(input: {
   return created;
 }
 
+/** Deletes for good when the project is empty; otherwise moves it to the trash. */
 export async function deleteProject(key: string): Promise<void> {
-  const got = await call('user', 'DELETE', route`/rest/api/3/project/${key}?enableUndo=${'true'}`);
+  // A trashed project keeps its key and name, so a later demo run could not create it again.
+  const search = await call('user', 'POST', route`/rest/api/3/search/jql`, {
+    jql: `project = "${key}"`,
+    maxResults: 1,
+    fields: ['id'],
+  });
+  if (search.status === 400 || search.status === 404) return;
+  if (!ok(search.status)) throw fail(search.status, search.body);
+  const empty = isRecord(search.body) && Array.isArray(search.body.issues) && search.body.issues.length === 0;
+  const undo = empty ? 'false' : 'true';
+  const got = await call('user', 'DELETE', route`/rest/api/3/project/${key}?enableUndo=${undo}`);
   if (got.status === 404 || ok(got.status)) return;
   throw fail(got.status, got.body);
+}
+
+/** Brings a trashed project back. Null when there is nothing to restore. */
+export async function restoreProject(key: string): Promise<JiraProjectInfo | null> {
+  const got = await call('user', 'POST', route`/rest/api/3/project/${key}/restore`);
+  if (got.status === 400 || got.status === 404) return null;
+  if (!ok(got.status)) throw fail(got.status, got.body);
+  return readProject(key);
 }
 
 export type JiraFieldInfo = { id: string; name: string; customType: string };

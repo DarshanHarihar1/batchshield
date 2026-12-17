@@ -60,6 +60,7 @@ import {
   createRequestType as postRequestType,
   deleteIssue,
   deleteProject,
+  restoreProject,
   ensureGroup,
   ensureServiceRequestType,
   fieldOptionValues,
@@ -160,6 +161,9 @@ export function buildDemoDeps(): DemoRunDeps {
         return { error: `${EU_PROJECT_KEY} is not a service desk` };
       }
       if (existing) return { projectId: existing.id, created: false };
+      // An earlier demo cleanup may have left RMA-EU in the trash, holding its key.
+      const restored = await restoreProject(EU_PROJECT_KEY);
+      if (restored) return { projectId: restored.id, created: true };
       const created = await createProject({
         key: EU_PROJECT_KEY,
         name: EU_PROJECT_NAME,
