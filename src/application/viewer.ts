@@ -181,9 +181,11 @@ function proposalStatus(
   approved: boolean,
   evidenceMatches: boolean,
   runnable: number,
+  remedy: number,
 ): 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE' {
   if (!proposal) return 'NONE';
-  if (!approved) return 'PENDING';
+  // An unapproved proposal whose plan has since emptied has nothing left to approve.
+  if (!approved) return remedy > 0 ? 'PENDING' : 'NONE';
   if (evidenceMatches && runnable > 0) return 'APPROVED_IN_PROGRESS';
   if (evidenceMatches && runnable === 0) return 'NONE';
   return 'PENDING';
@@ -283,7 +285,7 @@ async function fullViewOf(
   const matches = !!proposal && evidenceMatches && runnable.every((action) =>
     proposal.actions.some((saved) => saved.actionId === action.actionId && saved.actionDigest === action.actionDigest),
   );
-  const status = proposalStatus(proposal, !!approval, evidenceMatches, matches ? runnable.length : 0);
+  const status = proposalStatus(proposal, !!approval, evidenceMatches, matches ? runnable.length : 0, plan.remedy.length);
   const approver = !!policy && accountId === policy.approverAccountId;
   const busy = view.busy === true;
   const canApprove = approver && !busy && status === 'PENDING' && plan.remedy.length > 0;

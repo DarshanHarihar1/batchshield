@@ -126,6 +126,26 @@ describe('plan changes', () => {
     expect(after.changes?.added).toContain(`Route ${S('00418')} (RMA-4)`);
     expect(after.changes?.estimateDeltaCents).toBe(111000);
   });
+
+  it('drops a pending proposal once the plan has nothing left to route', async () => {
+    const pending = investigationView(await panelView('20001', 'admin', h.deps));
+    expect(pending.proposal.status).toBe('PENDING');
+    for (const action of pending.plan.remedy) {
+      const unit = pending.units.find((row) => row.serial === action.serial);
+      const damaged = await confirmEvidence({
+        issueId: unit?.canonicalIssueId ?? '',
+        key: 'PHYSICAL_DAMAGE',
+        value: true,
+        source: 'AGENT_CONFIRMED',
+      }, 'agent', h.deps);
+      expect(damaged.ok).toBe(true);
+    }
+    const view = investigationView(await panelView('20001', 'admin', h.deps));
+    expect(view.plan.remedy).toHaveLength(0);
+    expect(view.proposal.status).toBe('NONE');
+    expect(view.changes).toBeNull();
+    expect(view.canApprove).toBe(false);
+  });
 });
 
 describe('agent actions', () => {
