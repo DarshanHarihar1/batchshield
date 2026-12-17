@@ -17,6 +17,7 @@ import { ingestTicket } from './application/ingest-ticket';
 import { recompute } from './application/recompute';
 import { panelView } from './application/viewer';
 import { intakeDeps } from './triggers';
+import { provisionIntakeForm } from './setup/intake-form';
 import { buildDeps } from './wiring';
 
 const resolver = new Resolver();
@@ -70,6 +71,20 @@ resolver.define('bsContinue', async ({ payload, context }) => {
   const result = await continueExecution({ investigationId }, accountIdFrom(context), buildDeps());
   console.log(JSON.stringify({ bs: 'continue', result }));
   return result;
+});
+
+// Creates the customer intake form on the RMA request type (picks the request type named like "return"/"RMA").
+resolver.define('bsProvisionIntake', async ({ payload }) => {
+  const body = payloadOf(payload);
+  const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
+  const config = await getConfig();
+  if (!config) return { ok: false, reason: 'Run Configure first' };
+  const types = await userJson(route`/rest/servicedeskapi/servicedesk/projectKey:${projectKey}/requesttype?limit=${100}`);
+  const values = types && Array.isArray(types.values) ? types.values : [];
+  const pick = values.find((t) => /return|rma/i.test(String(t.name))) ?? values[0];
+  if (!pick) return { ok: false, reason: 'No request types in ' + projectKey };
+  const result = await provisionIntakeForm(projectKey, Number(pick.id), config.mapping);
+  return { requestType: { id: pick.id, name: pick.name }, ...result };
 });
 
 resolver.define('bsConfigure', async ({ payload }) => {

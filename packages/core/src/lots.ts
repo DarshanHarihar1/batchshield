@@ -7,8 +7,8 @@ export function resolveLot(input: { batch?: string; serial?: string }, lots: rea
   const matchedIds = sortedUnique(matched.map(lot => lot.lotId));
 
   if (batch) {
-    const known = lots.some(lot => lot.lotId === batch);
-    if (!known) return { status: 'UNKNOWN', reason: `unknown batch ${batch}` };
+    const batchLot = lots.find(lot => lot.lotId === batch);
+    if (!batchLot) return { status: 'UNKNOWN', reason: `unknown batch ${batch}` };
     if (matchedIds.length > 1) {
       return {
         status: 'CONFLICT',
@@ -22,6 +22,12 @@ export function resolveLot(input: { batch?: string; serial?: string }, lots: rea
         reason: 'batch disagrees with serial',
         candidateLotIds: sortedUnique([batch, matchedIds[0]!]),
       };
+    }
+    // Plan rule: batch and serial disagree → conflict, not counted. A serial that fails the batch
+    // lot's own prefix/range disagrees too (e.g. "unreadable" typed into the serial field).
+    const hasFormat = Boolean(batchLot.serialPrefix) || Boolean(batchLot.serialFrom && batchLot.serialTo);
+    if (serial && hasFormat && matchedIds.length === 0) {
+      return { status: 'CONFLICT', reason: 'serial does not match batch', candidateLotIds: [batch] };
     }
     return { status: 'RESOLVED', lotId: batch, method: 'BATCH' };
   }

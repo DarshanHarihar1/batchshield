@@ -182,11 +182,20 @@ describe('units', () => {
         ticket({ issueId: '5', serial: 'ZZ-1', batch: 'B25-11', reportedAt: at(-1), key: 'B' }),
       ],
       [],
-      LOTS,
+      // lots with no serial format: each batch resolves on its own, so the tickets disagree on lot
+      [lot({ lotId: 'B26-09' }), lot({ lotId: 'B25-11' })],
       INSTALL,
     );
     expect(split.units[0]?.lot).toEqual({ status: 'CONFLICT', reason: 'multiple lots', candidateLotIds: ['B25-11', 'B26-09'] });
     expect(split.unresolved.map(row => row.reason)).toEqual(['LOT_CONFLICT']);
+  });
+
+  it('pins a serial that fails its batch lot\'s format to that lot, uncounted', () => {
+    const built = buildUnits([ticket({ issueId: '9', serial: 'UNREADABLE', batch: 'B26-09', reportedAt: at(-1), key: 'RMA-5' })], [], LOTS, INSTALL);
+    expect(built.units[0]?.lot.status).toBe('CONFLICT');
+    expect(built.unresolved).toEqual([
+      { issueId: '9', ticketKey: 'RMA-5', reason: 'LOT_CONFLICT', unitId: hashId(INSTALL, 'UNREADABLE'), lotId: 'B26-09' },
+    ]);
   });
 
   it('records unknown lots on the canonical ticket and evidence conflicts beside lot conflicts', () => {

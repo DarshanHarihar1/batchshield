@@ -189,7 +189,7 @@ export interface UnresolvedTicket {
   issueId: Id;
   ticketKey: string;
   reason: UnresolvedReason;
-  /** Set when a batch resolved a lot but there is no serial: associated, never counted. */
+  /** Set when a batch resolved a lot but there is no serial, or the serial fails that one lot's format: associated, never counted. */
   lotId?: Id;
   unitId?: Id; // set for LOT_UNKNOWN / LOT_CONFLICT (the unit exists, it just isn't counted)
 }

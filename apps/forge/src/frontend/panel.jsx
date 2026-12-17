@@ -39,6 +39,22 @@ const YES_NO = [
   { label: 'No', value: 'no' },
 ];
 
+const REASON_TEXT = {
+  SUPERSEDED: 'The plan changed after you opened it. Review the updated plan, then approve again.',
+  STALE: 'The evidence changed after this plan was made. Review the updated plan, then approve again.',
+  EXPIRED: 'This plan expired. Review the updated plan, then approve again.',
+  ALREADY_APPROVED: 'This plan is already approved.',
+  NOT_APPROVER: 'Only the policy approver can approve this plan.',
+  PARTIAL_VIEW: "You can't see every ticket in this lot, so you can't approve.",
+  BUSY: 'BatchShield is applying another change. Try again in a minute.',
+  NO_PROPOSAL: 'There is no plan to approve.',
+  NO_APPROVAL: 'Nothing has been approved yet.',
+};
+
+function reasonText(reason) {
+  return REASON_TEXT[reason] || String(reason || 'Something went wrong.');
+}
+
 const BOOLEAN_KEYS = new Set(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
 
 function readValue(event) {
@@ -126,6 +142,7 @@ const App = () => {
   const [view, setView] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [errorTitle, setErrorTitle] = useState("Couldn't refresh.");
   const [modal, setModal] = useState(null);
   const [keyName, setKeyName] = useState('INSTALLER_CERTIFIED');
   const [confirmed, setConfirmed] = useState('');
@@ -137,6 +154,7 @@ const App = () => {
   const refresh = async () => {
     setLoading(true);
     setError('');
+    setErrorTitle("Couldn't refresh.");
     try {
       setView(await invoke('bsPanel'));
     } catch (err) {
@@ -190,7 +208,10 @@ const App = () => {
     try {
       const result = await invoke('bsApprove', { proposalId: view.proposal.proposalId });
       await refresh();
-      if (result && result.ok === false) setError(String(result.reason || 'Approval failed'));
+      if (result && result.ok === false) {
+        setErrorTitle('Not approved.');
+        setError(reasonText(result.reason));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -202,7 +223,10 @@ const App = () => {
     try {
       const result = await invoke('bsContinue', { investigationId: view.investigationId });
       await refresh();
-      if (result && result.ok === false) setError(String(result.reason || 'Continue failed'));
+      if (result && result.ok === false) {
+        setErrorTitle("Couldn't continue.");
+        setError(reasonText(result.reason));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -222,7 +246,7 @@ const App = () => {
       <Button isDisabled={loading} onClick={refresh}>Refresh</Button>
       {loading && !view ? <Text>Checking lot signal…</Text> : null}
       {error ? (
-        <SectionMessage appearance="error" title="Couldn't refresh.">
+        <SectionMessage appearance="error" title={errorTitle}>
           <Text>{error}</Text>
         </SectionMessage>
       ) : null}
@@ -268,7 +292,7 @@ const App = () => {
           <Text>{unitSummary(view.counts)}</Text>
           <UnitTable units={units} onConfirm={openConfirm} />
           {view.unresolvedCount > 0 ? (
-            <Text>{`${view.unresolvedCount} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} identification. Not counted.`}</Text>
+            <Text>{`${view.unresolvedCount} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} identification: ${(view.unresolvedKeys || []).join(', ')}. Not counted until the serial on the request is corrected.`}</Text>
           ) : null}
 
           <Heading as="h3">Repair-routing plan</Heading>

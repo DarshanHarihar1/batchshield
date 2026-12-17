@@ -43,11 +43,14 @@ const App = () => {
     <Stack space="space.200">
       <Heading as="h1">BatchShield setup</Heading>
       <Label labelFor="bs-project-key">Project key</Label>
-      <Textfield id="bs-project-key" value={projectKey} onChange={(event) => setProjectKey(readField(event))} />
+      <Textfield id="bs-project-key" defaultValue="RMA" onChange={(event) => setProjectKey(readField(event))} />
       <Label labelFor="bs-inv-key">Investigation project key</Label>
-      <Textfield id="bs-inv-key" value={investigationProjectKey} onChange={(event) => setInvestigationProjectKey(readField(event))} />
+      <Textfield id="bs-inv-key" defaultValue="BSI" onChange={(event) => setInvestigationProjectKey(readField(event))} />
       <Button isDisabled={loading} onClick={() => run('bsConfigure', { projectKey, investigationProjectKey })}>
         Configure
+      </Button>
+      <Button isDisabled={loading} onClick={() => run('bsProvisionIntake', { projectKey })}>
+        Create intake form
       </Button>
       <Button isDisabled={loading} onClick={() => run('bsLoadDemoLots')}>
         Load demo lots & policy

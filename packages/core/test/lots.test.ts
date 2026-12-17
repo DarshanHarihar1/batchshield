@@ -36,11 +36,18 @@ describe('lots', () => {
       lotId: 'B26-09',
       method: 'BATCH',
     });
+  });
+
+  it('flags a serial that fails the batch lot\'s own serial format as a conflict (not counted)', () => {
     expect(resolveLot({ batch: 'B26-09', serial: 'DOES-NOT-MATCH' }, lots)).toEqual({
-      status: 'RESOLVED',
-      lotId: 'B26-09',
-      method: 'BATCH',
+      status: 'CONFLICT',
+      reason: 'serial does not match batch',
+      candidateLotIds: ['B26-09'],
     });
+    expect(resolveLot({ batch: 'B26-09', serial: 'UNREADABLE' }, lots).status).toBe('CONFLICT');
+    // A lot with no serial prefix or range cannot disagree: the batch alone resolves it.
+    const bare = [lot({ lotId: 'BARE' })];
+    expect(resolveLot({ batch: 'BARE', serial: 'ANY-SERIAL-1' }, bare)).toEqual({ status: 'RESOLVED', lotId: 'BARE', method: 'BATCH' });
   });
 
   it('resolves one prefix or range when no batch is given', () => {

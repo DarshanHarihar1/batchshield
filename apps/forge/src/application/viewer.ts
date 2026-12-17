@@ -113,6 +113,7 @@ export type PanelView =
       counts: { eligible: number; excluded: number; needsEvidence: number; notCovered: number; units: number; requests: number };
       units: PanelUnit[];
       unresolvedCount: number;
+      unresolvedKeys: string[];
       plan: { remedy: ActionPreview[] };
       underReview: PlanResult['underReview'];
       money: PlanResult['money'];
@@ -365,6 +366,7 @@ async function fullViewOf(
     counts,
     units,
     unresolvedCount: world.unresolved.filter((item) => item.lotId === lot.lotId).length,
+    unresolvedKeys: world.unresolved.filter((item) => item.lotId === lot.lotId).map((item) => item.ticketKey),
     plan: { remedy: previews },
     underReview: plan.underReview,
     money: plan.money,

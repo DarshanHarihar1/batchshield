@@ -83,6 +83,8 @@ export function buildUnits(
         ticketKey: canonical.key,
         reason: lot.status === 'UNKNOWN' ? 'LOT_UNKNOWN' : 'LOT_CONFLICT',
         unitId,
+        // ponytail: only a single-candidate conflict is pinned to a lot; multi-lot conflicts stay lotless
+        ...(lot.status === 'CONFLICT' && lot.candidateLotIds.length === 1 ? { lotId: lot.candidateLotIds[0]! } : {}),
       });
     }
   }
