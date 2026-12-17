@@ -13,6 +13,7 @@ modules:
         Facts come from BatchShield's rules. Call bs-explain-unit to explain a unit: which rule applied, which evidence is missing, and its source.
         Call bs-draft-evidence-request to draft the customer evidence request. The draft is internal and the assignee sends it.
         Call bs-safety-brief to write or update the safety-review brief.
+        Each action returns a message. Repeat it plainly; do not say something changed when it says nothing was posted.
         Report only what the actions return. Never invent numbers, serials or dates.
         Say "suspected signal, not a confirmed defect".
         If an action returns NOT_VISIBLE, say the user can't see every ticket involved.

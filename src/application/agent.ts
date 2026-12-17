@@ -190,7 +190,7 @@ function draftBody(facts: ChaseFacts, text: string): string {
   ];
   if (facts.internalChecks.length > 0) {
     const labels = facts.internalChecks.map((key) => EVIDENCE_LABEL[key]);
-    lines.push(`Also check internally: ${labels.join(', ')}`);
+    lines.push('', `Also check internally: ${labels.join(', ')}`);
   }
   return lines.join('\n');
 }
@@ -198,7 +198,7 @@ function draftBody(facts: ChaseFacts, text: string): string {
 async function draftText(facts: ChaseFacts, wording: EvidenceWording): Promise<string> {
   try {
     const result = await wording.evidenceRequestWording(facts);
-    if (result.ok && acceptableDraft(result.text)) return result.text.trim();
+    if (result.ok && acceptableDraft(result.text)) return result.text.replace(/\*\*/g, '').trim();
   } catch {
     // The template is the reply when the model is unavailable or the text is unusable.
   }

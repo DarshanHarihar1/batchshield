@@ -78,6 +78,7 @@ export async function onSchedule(): Promise<void> {
   const started = Date.now();
   try {
     await recompute(buildDeps(), { nowMs: started, runAutomatic: true, deadlineMs: started + 100_000 });
+    console.log(JSON.stringify({ bs: 'schedule', ms: Date.now() - started }));
   } catch (error) {
     console.log(JSON.stringify({ bs: 'schedule', error: errorText(error) }));
   }
