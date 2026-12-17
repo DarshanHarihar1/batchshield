@@ -378,7 +378,7 @@ const App = () => {
             <Link href={`/browse/${investigationKey}`}>{`Demo investigation ${investigationKey}`}</Link>
           ) : null}
           {safetyReviewKey ? (
-            <Link href={`/browse/${safetyReviewKey}`}>{`Safety review ${safetyReviewKey}`}</Link>
+            <Link href={`/browse/${safetyReviewKey}`}>{`Safety assessment ${safetyReviewKey}`}</Link>
           ) : null}
           {portalUrl ? <Link href={portalUrl}>Open the RMA request form</Link> : null}
           {portalState === 'loading' ? <Text>Loading the portal form…</Text> : null}

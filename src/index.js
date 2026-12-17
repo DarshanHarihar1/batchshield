@@ -30,7 +30,9 @@ import { loadPortalRequest } from './application/setup-guide';
 import { recompute } from './application/recompute';
 import { ensureSignalFilter } from './application/signal-filter';
 import { listUnresolved } from './application/unresolved';
-import { panelView } from './application/viewer';
+import { draftEvidenceRequest } from './application/agent';
+import { draftPanelMessage, panelView } from './application/viewer';
+import { evidenceRequestWording } from './adapters/llm';
 import { intakeDeps } from './triggers';
 import { provisionIntakeForm } from './setup/intake-form';
 import { buildDemoDeps, buildDeps, provisionDeps, readinessDeps, signalFilterDeps } from './wiring';
@@ -70,6 +72,36 @@ resolver.define('bsPanel', async ({ context }) => {
   const view = await panelView(issueId, accountIdFrom(context), buildDeps());
   const demo = await issueIsDemo(issueId, { getDemoRun, getInvestigation });
   return demo ? { ...view, demo: true } : view;
+});
+
+// Same draft path as the Rovo action. Comments are posted as the signed-in user.
+resolver.define('bsDraftEvidence', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const panelIssue = issueIdFrom(context);
+  const given = typeof body.issueId === 'string' && body.issueId.length > 0 ? body.issueId : '';
+  const issueId = given || panelIssue;
+  if (!issueId) return { ok: false, reason: 'NO_ISSUE' };
+  const deps = buildDeps();
+  if (!(await deps.canSeeIssue(issueId))) return { ok: false, reason: 'NOT_VISIBLE' };
+  const serial = typeof body.serial === 'string' && body.serial.trim() ? body.serial : undefined;
+  const result = await draftEvidenceRequest(
+    {
+      issueId,
+      issueKey: '',
+      accountId: accountIdFrom(context),
+      ...(serial ? { serial } : {}),
+    },
+    deps,
+    { evidenceRequestWording },
+  );
+  console.log(JSON.stringify({
+    bs: 'draft',
+    ok: result.ok,
+    existing: result.ok ? result.existing : false,
+    reason: result.ok ? '' : result.reason,
+  }));
+  if (!result.ok) return { ok: false, reason: result.reason };
+  return { ok: true, existing: result.existing, message: draftPanelMessage(result.existing) };
 });
 
 resolver.define('bsConfirm', async ({ payload, context }) => {

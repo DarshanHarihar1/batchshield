@@ -443,7 +443,7 @@ export interface PlanInput {
   ledger: readonly LedgerEntry[];
   /** Repair outcomes. Omitted means none, which leaves confirmed money at 0. */
   outcomes?: readonly OutcomeRecord[];
-  /** Other lots printed on the safety-review brief. */
+  /** Other lots printed on the safety assessment brief. */
   siblings?: readonly {
     lotId: string;
     n: number;

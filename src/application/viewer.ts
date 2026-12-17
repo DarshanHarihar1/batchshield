@@ -55,6 +55,8 @@ export type PanelUnit = {
   state: UnitState;
   reasonCodes: ReasonCode[];
   missingKeys: EvidenceKey[];
+  /** Evidence key the confirm form opens on. First missing key, or installer certified when none are missing. */
+  confirmKey: EvidenceKey;
   exclusionLabel?: string;
   guidance?: GuidanceView;
   outcome?: OutcomeKind;
@@ -71,12 +73,18 @@ export type ActionPreview = {
   visibility: PlannedAction['visibility'];
   summary: string | null;
   body: string;
+  /** Sentence for the panel. Never a raw action kind. */
+  sentence: string;
 };
+
+export type EstimateFocus = 'proposed' | 'applied' | 'underReview' | 'realised';
 
 export type PanelContainment = {
   status: ContainmentStatus;
   note?: string;
   setAt?: string;
+  /** Role words, never an account id. */
+  setByLabel?: string;
   newReports: number;
   canSet: boolean;
 };
@@ -84,6 +92,8 @@ export type PanelContainment = {
 export type PanelSafety = {
   status: SafetyDecisionStatus;
   setAt?: string;
+  /** Role words, never an account id. */
+  setByLabel?: string;
   daysAfterFirstReport?: number;
   canSet: boolean;
 };
@@ -102,6 +112,8 @@ export type PanelView =
         status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED';
         note?: string;
         setAt: string;
+        /** Role words, never an account id. */
+        setByLabel?: string;
         newReports: number;
       };
     }
@@ -129,6 +141,14 @@ export type PanelView =
       safetyReviewKey: string;
       policyTitle: string;
       policyRevision: string;
+      /** Empty when the lot has no policy. */
+      reviewDueAt: string;
+      /** True when reviewDueAt is at or before now. Eligible units then need a policy review. */
+      policyOverdue: boolean;
+      /** One sentence: plan state and the single estimate that matches that state. */
+      headline: string;
+      /** Which money figure the headline used, so the panel can tuck the others under Details. */
+      headlineEstimate: EstimateFocus;
       lastCheckedAt: string;
       signal: {
         status: string;
@@ -207,6 +227,123 @@ async function visibleKey(deps: AppDeps, issueId: string | undefined, issueKey: 
   return issueKey;
 }
 
+const ESTIMATE_LABEL: Record<EstimateFocus, string> = {
+  proposed: 'proposed estimate',
+  applied: 'applied estimate',
+  underReview: 'under review estimate',
+  realised: 'realised estimate',
+};
+
+/** Whole dollars when the cents are exact, otherwise two decimal places. */
+export function formatMoney(cents: number): string {
+  const amount = Number(cents);
+  if (!Number.isFinite(amount)) return '$0';
+  const sign = amount < 0 ? '-' : '';
+  const dollars = Math.abs(amount) / 100;
+  const whole = Math.round(dollars);
+  const text = Math.abs(dollars - whole) < 0.001
+    ? whole.toLocaleString('en-US')
+    : dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${sign}$${text}`;
+}
+
+/**
+ * The figure that matches the plan state.
+ * Waiting or still posting: the proposed estimate. If nothing is proposed, the under review estimate.
+ * If execution is in progress and neither of those is left, the applied estimate.
+ * Nothing left to route: under review, then realised, then applied.
+ */
+export function featuredEstimate(
+  status: 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE',
+  money: { proposedCents: number; appliedCents: number; underReviewCents: number; confirmedCents: number },
+): { state: string; estimate: EstimateFocus; cents: number } {
+  if (status === 'PENDING' || status === 'APPROVED_IN_PROGRESS') {
+    const state = status === 'PENDING' ? 'Awaiting approval' : 'Approved and execution is in progress';
+    if (money.proposedCents > 0) return { state, estimate: 'proposed', cents: money.proposedCents };
+    if (money.underReviewCents > 0) return { state, estimate: 'underReview', cents: money.underReviewCents };
+    if (status === 'APPROVED_IN_PROGRESS' && money.appliedCents > 0) {
+      return { state, estimate: 'applied', cents: money.appliedCents };
+    }
+    return { state, estimate: 'proposed', cents: money.proposedCents };
+  }
+  if (money.underReviewCents > 0) {
+    return { state: 'No routing actions are ready', estimate: 'underReview', cents: money.underReviewCents };
+  }
+  if (money.confirmedCents > 0) {
+    return { state: 'No routing actions are ready', estimate: 'realised', cents: money.confirmedCents };
+  }
+  return { state: 'No routing actions are ready', estimate: 'applied', cents: money.appliedCents };
+}
+
+export function planHeadline(
+  status: 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE',
+  money: { proposedCents: number; appliedCents: number; underReviewCents: number; confirmedCents: number },
+): { text: string; estimate: EstimateFocus } {
+  const featured = featuredEstimate(status, money);
+  return {
+    text: `${featured.state}, ${ESTIMATE_LABEL[featured.estimate]} ${formatMoney(featured.cents)}.`,
+    estimate: featured.estimate,
+  };
+}
+
+/** Same boundary as decideUnit: due at or before now forces a policy review. */
+export function policyIsOverdue(reviewDueAt: string | undefined, nowIso: string): boolean {
+  if (!reviewDueAt) return false;
+  const due = Date.parse(reviewDueAt);
+  const at = Date.parse(nowIso);
+  return Number.isFinite(due) && Number.isFinite(at) && due <= at;
+}
+
+/** Confirm opens on the first missing key. Installer certified is the fallback when nothing is missing. */
+export function firstEvidenceKey(missing: readonly EvidenceKey[]): EvidenceKey {
+  return missing[0] ?? 'INSTALLER_CERTIFIED';
+}
+
+/** Roles for an account. Empty when the account is not a named policy role. Never returns the id. */
+export function actorLabel(
+  policy: Pick<Policy, 'approverAccountId' | 'investigationOwnerAccountId' | 'safetyReviewerAccountId'> | undefined,
+  accountId: string | undefined,
+): string {
+  if (!policy || !accountId) return '';
+  const roles: string[] = [];
+  if (accountId === policy.approverAccountId) roles.push('approver');
+  if (accountId === policy.investigationOwnerAccountId) roles.push('investigation owner');
+  if (accountId === policy.safetyReviewerAccountId) roles.push('safety reviewer');
+  if (roles.length === 0) return '';
+  if (roles.length === 1) return roles[0] ?? '';
+  if (roles.length === 2) return `${roles[0]} and ${roles[1]}`;
+  return `${roles[0]}, ${roles[1]}, and ${roles[2]}`;
+}
+
+export function draftPanelMessage(existing: boolean): string {
+  return existing ? 'Draft already posted' : 'Draft posted as an internal comment.';
+}
+
+export function actionSentence(action: {
+  kind: PlannedAction['kind'];
+  serial: string | null;
+  targetTicketKey: string | null;
+  visibility: PlannedAction['visibility'];
+}): string {
+  const where = action.visibility === 'INTERNAL' ? 'internal' : 'restricted project';
+  const onKey = action.targetTicketKey;
+  const serial = action.serial || 'the unit';
+  if (action.kind === 'ROUTE_UNIT') {
+    return onKey ? `Post a routing note on ${onKey} (${where})` : `Post a routing note for ${serial} (${where})`;
+  }
+  if (action.kind === 'WITHDRAW_GUIDANCE') {
+    return onKey ? `Withdraw the routing note on ${onKey}` : `Withdraw the routing note for ${serial}`;
+  }
+  if (action.kind === 'CREATE_REVIEW_TASK') return `Open a review task for ${serial} (${where})`;
+  if (action.kind === 'LINK_REQUEST') return onKey ? `Link ${onKey} to the investigation` : 'Link the request to the investigation';
+  if (action.kind === 'CREATE_INVESTIGATION') return 'Open the investigation';
+  if (action.kind === 'CREATE_SAFETY_REVIEW') return 'Open the safety assessment';
+  if (action.kind === 'LINK_SAFETY_REVIEW') return 'Link the safety assessment to the investigation';
+  if (action.kind === 'CHASE_EVIDENCE') return onKey ? `Draft an evidence request on ${onKey}` : `Draft an evidence request for ${serial}`;
+  if (action.kind === 'NOTIFY_APPROVER') return 'Tell the approver a plan is waiting';
+  return onKey ? `Update ${onKey} (${where})` : `Update ${serial} (${where})`;
+}
+
 export function proposalStatus(
   proposal: Proposal | undefined,
   approved: boolean,
@@ -247,7 +384,8 @@ export async function panelView(issueId: string, accountId: string, deps: AppDep
   const visibleCount = all.filter((id) => visible.has(id)).length;
   const fullView = all.length === visibleCount && all.every((id) => visible.has(id));
   if (!fullView) {
-    const hold = holdBanner(world, lotId, view.investigation);
+    const policy = world.policies.get(lot.componentFamily);
+    const hold = holdBanner(world, lotId, view.investigation, policy);
     return {
       partial: true,
       visibleCount,
@@ -353,6 +491,7 @@ async function fullViewOf(
         state: decision.state,
         reasonCodes: decision.reasonCodes,
         missingKeys: decision.missingKeys,
+        confirmKey: firstEvidenceKey(decision.missingKeys),
         canRecordOutcome: guidance === 'ACTIVE',
         evidence: evidenceRows(unit, world.tickets, world.extra),
       };
@@ -362,15 +501,20 @@ async function fullViewOf(
       return [row];
     });
 
-  const previews: ActionPreview[] = (canContinue ? runnable : plan.remedy).map((action) => ({
-    actionId: action.actionId,
-    kind: action.kind,
-    serial: action.serial ?? null,
-    targetTicketKey: ticketKey(world, action.targetIssueId),
-    visibility: action.visibility,
-    summary: action.summary ?? null,
-    body: action.body,
-  }));
+  const previews: ActionPreview[] = (canContinue ? runnable : plan.remedy).map((action) => {
+    const targetTicketKey = ticketKey(world, action.targetIssueId);
+    const serial = action.serial ?? null;
+    return {
+      actionId: action.actionId,
+      kind: action.kind,
+      serial,
+      targetTicketKey,
+      visibility: action.visibility,
+      summary: action.summary ?? null,
+      body: action.body,
+      sentence: actionSentence({ kind: action.kind, serial, targetTicketKey, visibility: action.visibility }),
+    };
+  });
 
   const siblings = siblingLots(world, lot).map((item) => ({
     lotId: item.lotId,
@@ -395,6 +539,7 @@ async function fullViewOf(
     visibleKey(deps, investigation.investigationIssueId, investigation.investigationIssueKey),
     visibleKey(deps, investigation.safetyIssueId, investigation.safetyIssueKey),
   ]);
+  const headline = planHeadline(status, plan.money);
 
   return {
     partial: false,
@@ -405,6 +550,10 @@ async function fullViewOf(
     safetyReviewKey,
     policyTitle: policy?.sopTitle ?? '',
     policyRevision: policy?.revision ?? '',
+    reviewDueAt: policy?.reviewDueAt ?? '',
+    policyOverdue: policyIsOverdue(policy?.reviewDueAt, world.nowIso),
+    headline: headline.text,
+    headlineEstimate: headline.estimate,
     lastCheckedAt: investigation.lastCheckedAt,
     signal: {
       status: signal.status,
@@ -504,6 +653,8 @@ function containmentOf(
   };
   if (stored?.note) view.note = stored.note;
   if (stored?.setAt) view.setAt = stored.setAt;
+  const label = actorLabel(policy, stored?.setBy);
+  if (label) view.setByLabel = label;
   return view;
 }
 
@@ -511,17 +662,20 @@ function holdBanner(
   world: World,
   lotId: string,
   investigation: Investigation,
-): { status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED'; note?: string; setAt: string; newReports: number } | undefined {
+  policy: Policy | undefined,
+): { status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED'; note?: string; setAt: string; setByLabel?: string; newReports: number } | undefined {
   const stored = investigation.containment;
   if (!stored || !HOLDS.has(stored.status)) return undefined;
   if (stored.status !== 'QUARANTINE' && stored.status !== 'INSPECT_BEFORE_USE' && stored.status !== 'CONTAINED') {
     return undefined;
   }
+  const label = actorLabel(policy, stored.setBy);
   return {
     status: stored.status,
     setAt: stored.setAt,
     newReports: newReportsSince(world, lotId, stored.setAt),
     ...(stored.note ? { note: stored.note } : {}),
+    ...(label ? { setByLabel: label } : {}),
   };
 }
 
@@ -533,6 +687,8 @@ function safetyOf(investigation: Investigation, policy: Policy | undefined, acco
   };
   if (!stored) return view;
   view.setAt = stored.setAt;
+  const label = actorLabel(policy, stored.setBy);
+  if (label) view.setByLabel = label;
   const days = daysAfterFirstReport(stored.setAt, investigation.detection.firstReportAt);
   if (days !== undefined) view.daysAfterFirstReport = days;
   return view;

@@ -12,7 +12,7 @@ export type BsConfig = {
   mapping: FieldMapping;
   requestTypeFieldId?: string;
   faultCodes: FaultCodeOption[];
-  /** Project that holds investigation and safety-review issues. Default BSI. */
+  /** Project that holds investigation and safety assessment issues. Default BSI. */
   investigationProjectKey?: string;
 };
 

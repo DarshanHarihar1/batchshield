@@ -1,6 +1,6 @@
 # BatchShield
 
-BatchShield is a Forge app for Jira Service Management. It watches hardware return (RMA) requests, spots when one manufacturing lot is coming back far more often than its baseline, and opens a restricted investigation with a linked product-safety review. For each returned unit it shows which repair route the evidence supports (field repair kit, replacement, or more evidence needed) and why. Nothing is routed until a named approver approves the plan.
+BatchShield is a Forge app for Jira Service Management. It watches hardware return (RMA) requests, spots when one manufacturing lot is coming back far more often than its baseline, and opens a restricted investigation with a linked product-safety assessment. For each returned unit it shows which repair route the evidence supports (field repair kit, replacement, or more evidence needed) and why. Nothing is routed until a named approver approves the plan.
 
 A suspected lot signal is not a confirmed defect. BatchShield says so everywhere it reports one.
 
@@ -9,9 +9,9 @@ A suspected lot signal is not a confirmed defect. BatchShield says so everywhere
 - **Reads every RMA request** as it is created or edited: serial, batch, fault code, and the evidence fields. When a customer writes the serial only in the description, BatchShield extracts it and marks it unconfirmed.
 - **Resolves each unit to its lot** by serial range or batch number, and merges duplicate requests for the same unit.
 - **Detects a lot signal** when a lot's count of a fault crosses its baseline rate for the window (for example, 5 units against 0.6 expected).
-- **Opens an investigation and a safety review** in a restricted project, links them to the requests, and keeps them up to date hourly.
+- **Opens an investigation and a safety assessment** in a restricted project, links them to the requests, and keeps them up to date hourly.
 - **Decides each unit** from confirmed evidence against the active policy: eligible for field repair, excluded (for example, physical damage), or needs evidence. Shows the rule and the source of each piece of evidence.
-- **Builds a routing plan with money**: proposed, applied, under review, and confirmed after repair. An approver approves it in the panel. A plan that changes after approval shows what changed.
+- **Builds a routing plan with money**: proposed, applied, under review, and realised estimate. An approver approves it in the panel. A plan that changes after approval shows what changed.
 - **Rovo agent** (`BatchShield`): explains units, drafts the customer evidence request as an internal comment, writes the safety brief, and lists suspected lots. It acts as the signed-in user and never posts the same thing twice.
 - **MCP tools**: the same four actions are available to Rovo Studio agents and to external MCP clients such as Claude or Cursor. See [SKILL.md](SKILL.md).
 
@@ -29,7 +29,7 @@ A suspected lot signal is not a confirmed defect. BatchShield says so everywhere
 3. Click **Provision**. It creates or reuses the RMA service project, the BS fields and their screens, the "Return Merchandise Authorization" request type with its intake form, and the restricted investigation project. Each step shows its status, and you can run it again safely.
 4. In the request type settings, put "Return Merchandise Authorization" in a portal group (Jira has no API for this). Readiness links to the page.
 5. Click **Check readiness**. Every item should be green.
-6. Click **Start or resume demo run**. It loads the demo lots and policy, creates 8 demo requests (labelled `bs-demo`, summaries start with `[Demo]`), confirms their evidence, and stops at **Demo ready** with links to the investigation and safety review. **Clean up demo run** deletes only what the run created. Two of the demo requests go to a second desk, RMA-EU, which only admins can browse, so an agent outside it sees "Partial view" in the panel. Demo lots and the demo policy stay loaded.
+6. Click **Start or resume demo run**. It loads the demo lots and policy, creates 8 demo requests (labelled `bs-demo`, summaries start with `[Demo]`), confirms their evidence, and stops at **Demo ready** with links to the investigation and safety assessment. **Clean up demo run** deletes only what the run created. Two of the demo requests go to a second desk, RMA-EU, which only admins can browse, so an agent outside it sees "Partial view" in the panel. Demo lots and the demo policy stay loaded.
 
 ### Rovo agent
 

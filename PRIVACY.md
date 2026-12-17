@@ -17,7 +17,7 @@ Account ids are Atlassian identifiers. BatchShield does not store names, emails,
 
 ## What it writes to Jira
 
-Investigation and safety-review issues, links between issues, internal comments (routing notes, evidence-request drafts, safety briefs), and, when an admin runs Provision, projects, custom fields, a request type, an intake form, a group, and a permission scheme.
+Investigation and safety assessment issues, links between issues, internal comments (routing notes, evidence-request drafts, safety briefs), and, when an admin runs Provision, projects, custom fields, a request type, an intake form, a group, and a permission scheme.
 
 ## AI features
 
