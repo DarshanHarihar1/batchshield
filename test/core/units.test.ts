@@ -46,6 +46,7 @@ const ticket = (over: {
   reportedAt?: string;
   installerCertified?: NormalizedTicket['installerCertified'];
   faultCode?: string;
+  inWarranty?: NormalizedTicket['attributes']['inWarranty'];
 }): NormalizedTicket => ({
   issueId: over.issueId,
   key: over.key ?? `R-${over.issueId}`,
@@ -56,7 +57,7 @@ const ticket = (over: {
   ...(over.batch ? { batch: { value: over.batch, source: 'REQUEST_FORM' } } : {}),
   ...(over.faultCode ? { faultCode: { value: over.faultCode, source: 'REQUEST_FORM' } } : {}),
   installerCertified: over.installerCertified ?? 'unknown',
-  attributes: { inWarranty: 'unknown' },
+  attributes: { inWarranty: over.inWarranty ?? 'unknown' },
   sourceVersion: 'sv',
 });
 
@@ -244,5 +245,49 @@ describe('units', () => {
     expect(backward).toEqual(forward);
     expect(forward.units.map(unit => unit.unitId)).toEqual([...forward.units.map(unit => unit.unitId)].sort());
     expect(forward.units).toHaveLength(2);
+  });
+
+  it('records warranty only when the tickets agree', () => {
+    const serial = 'VH3-B2609-00412';
+    const out = buildUnits(
+      [
+        ticket({ issueId: '1', serial, batch: 'B26-09', inWarranty: false }),
+        ticket({ issueId: '2', serial, batch: 'B26-09', inWarranty: false }),
+      ],
+      [],
+      LOTS,
+      INSTALL,
+    );
+    expect(out.units[0]?.inWarranty).toBe(false);
+
+    const mixed = buildUnits(
+      [
+        ticket({ issueId: '3', serial: 'VH3-B2609-00415', batch: 'B26-09', inWarranty: false }),
+        ticket({ issueId: '4', serial: 'VH3-B2609-00415', batch: 'B26-09', inWarranty: true }),
+      ],
+      [],
+      LOTS,
+      INSTALL,
+    );
+    expect(mixed.units[0]?.inWarranty).toBeUndefined();
+
+    const covered = buildUnits(
+      [
+        ticket({ issueId: '5', serial: 'VH3-B2609-00417', batch: 'B26-09', inWarranty: true }),
+        ticket({ issueId: '6', serial: 'VH3-B2609-00417', batch: 'B26-09', inWarranty: 'unknown' }),
+      ],
+      [],
+      LOTS,
+      INSTALL,
+    );
+    expect(covered.units[0]?.inWarranty).toBe(true);
+
+    const blank = buildUnits(
+      [ticket({ issueId: '7', serial: 'VH3-B2609-00418', batch: 'B26-09' })],
+      [],
+      LOTS,
+      INSTALL,
+    );
+    expect(blank.units[0]?.inWarranty).toBeUndefined();
   });
 });

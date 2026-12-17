@@ -8,6 +8,7 @@ import type {
   Lot,
   LotResolution,
   NormalizedTicket,
+  TriBool,
   Unit,
   UnitConflict,
   UnresolvedTicket,
@@ -65,7 +66,8 @@ export function buildUnits(
       });
     }
     const unitId = hashId(installationId, serial);
-    units.push({
+    const warranty = warrantyOf(sorted);
+    const unit: Unit = {
       unitId,
       serial,
       lot,
@@ -76,7 +78,9 @@ export function buildUnits(
       evidenceIds: evidence.map(item => item.evidenceId).sort(),
       effectiveEvidence,
       conflicts,
-    });
+    };
+    if (warranty !== 'unknown') unit.inWarranty = warranty;
+    units.push(unit);
     if (lot.status === 'UNKNOWN' || lot.status === 'CONFLICT') {
       unresolved.push({
         issueId: canonical.issueId,
@@ -92,6 +96,20 @@ export function buildUnits(
   units.sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0));
   unresolved.sort((a, b) => compareIssueId(a.issueId, b.issueId));
   return { units, unresolved };
+}
+
+/** False only when at least one ticket says no and none says yes. Mixed answers are unknown. */
+function warrantyOf(tickets: readonly NormalizedTicket[]): TriBool {
+  let sawTrue = false;
+  let sawFalse = false;
+  for (const ticket of tickets) {
+    if (ticket.attributes.inWarranty === true) sawTrue = true;
+    else if (ticket.attributes.inWarranty === false) sawFalse = true;
+  }
+  if (sawTrue && sawFalse) return 'unknown';
+  if (sawFalse) return false;
+  if (sawTrue) return true;
+  return 'unknown';
 }
 
 function lastByIssue(tickets: readonly NormalizedTicket[]): NormalizedTicket[] {

@@ -14,7 +14,7 @@ const FAILED = {
   NO_UNIT: 'No BatchShield unit matches this request or serial.',
   NO_ISSUE: 'Open a request first.',
   NO_INVESTIGATION: 'This request is not part of an open investigation.',
-  NO_SAFETY_ISSUE: 'The investigation has no safety-review issue yet.',
+  NO_SAFETY_ISSUE: 'The investigation has no safety assessment yet.',
   UNCONFIRMED: 'Could not check for an earlier post. Nothing was posted; try again.',
   NOTHING_TO_ASK: 'Nothing needs to be asked of the customer. Nothing was posted.',
 };

@@ -17,6 +17,7 @@ import { approve, continueExecution } from './application/approve';
 import { detectConfig, missingBsFields } from './application/config';
 import { confirmEvidence } from './application/confirm';
 import { advanceDemoRun, cleanupDemoRun, issueIsDemo } from './application/demo-run';
+import { setContainment, setSafetyDecision } from './application/containment';
 import { recordOutcome } from './application/outcome';
 import { buildDemoSeed } from './application/demo-seed';
 import { importLots } from './application/lots-import';
@@ -99,6 +100,30 @@ resolver.define('bsApprove', async ({ payload, context }) => {
   const proposalId = typeof body.proposalId === 'string' ? body.proposalId : '';
   const result = await approve({ proposalId }, accountIdFrom(context), buildDeps());
   console.log(JSON.stringify({ bs: 'approve', result }));
+  return result;
+});
+
+resolver.define('bsSetContainment', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const result = await setContainment(
+    { status: body.status, note: body.note },
+    issueIdFrom(context),
+    accountIdFrom(context),
+    buildDeps(),
+  );
+  console.log(JSON.stringify({ bs: 'containment', ...result }));
+  return result;
+});
+
+resolver.define('bsSetSafety', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const result = await setSafetyDecision(
+    { status: body.status },
+    issueIdFrom(context),
+    accountIdFrom(context),
+    buildDeps(),
+  );
+  console.log(JSON.stringify({ bs: 'safety', ...result }));
   return result;
 });
 

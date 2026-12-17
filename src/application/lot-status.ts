@@ -26,7 +26,9 @@ export type LotStatusFull = {
   counts: { eligible: number; excluded: number; needsEvidence: number; notCovered: number };
   needsEvidence: LotNeedsEvidence[];
   proposalStatus: 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE';
-  money: { proposed: string; applied: string; underReview: string; confirmed: string };
+  money: { proposed: string; applied: string; underReview: string; realisedEstimate: string };
+  supplier?: string;
+  componentLot?: string;
 };
 
 export type LotStatusPartial = {
@@ -115,7 +117,7 @@ async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalcu
 
   let proposal: Proposal | undefined;
   let proposalState: LotStatusFull['proposalStatus'] = 'NONE';
-  let money: LotStatusFull['money'] = { proposed: '$0', applied: '$0', underReview: '$0', confirmed: '$0' };
+  let money: LotStatusFull['money'] = { proposed: '$0', applied: '$0', underReview: '$0', realisedEstimate: '$0' };
   if (investigation) {
     const ledger = await deps.listLedger(investigation.investigationId);
     const outcomes = await deps.listOutcomes(investigation.investigationId);
@@ -140,7 +142,7 @@ async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalcu
         proposed: usd(paired.plan.money.proposedCents),
         applied: usd(paired.plan.money.appliedCents),
         underReview: usd(paired.plan.money.underReviewCents),
-        confirmed: usd(paired.plan.money.confirmedCents),
+        realisedEstimate: usd(paired.plan.money.confirmedCents),
       };
     }
   }
@@ -163,6 +165,8 @@ async function oneLot(deps: AppDeps, world: World, lot: Lot, signal: SignalCalcu
       row.investigationKey = investigation.investigationIssueKey;
     }
   }
+  if (lot.supplier) row.supplier = lot.supplier;
+  if (lot.componentLot) row.componentLot = lot.componentLot;
   return row;
 }
 

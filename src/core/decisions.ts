@@ -48,6 +48,11 @@ export function decideUnit(unit: Unit, lot: Lot | undefined, policy: Policy | un
     }
   }
 
+  // Unknown or unconfirmed warranty does not block. Goodwill is off unless the policy says so.
+  if (unit.inWarranty === false && policy?.allowGoodwill !== true) {
+    return { ...base, state: 'NOT_COVERED', reasonCodes: ['OUT_OF_WARRANTY'] };
+  }
+
   if (!policy) return { ...base, state: 'NEEDS_EVIDENCE', reasonCodes: ['POLICY_MISSING'] };
   if (policy.status === 'RETIRED') return { ...base, state: 'NEEDS_EVIDENCE', reasonCodes: ['POLICY_RETIRED'] };
   const due = Date.parse(policy.reviewDueAt);

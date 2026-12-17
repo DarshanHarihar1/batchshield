@@ -148,6 +148,7 @@ function outcomeWords(kind: OutcomeKind | undefined): string | null {
   if (kind === 'REPAIRED_WITH_KIT') return 'repaired with kit';
   if (kind === 'REPLACEMENT_REQUIRED') return 'replacement required';
   if (kind === 'UNRESOLVED') return 'unresolved';
+  if (kind === 'NO_TROUBLE_FOUND') return 'no trouble found';
   return null;
 }
 

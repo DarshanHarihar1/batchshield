@@ -47,7 +47,12 @@ export async function recordOutcome(
   if (!verdict.ok) return { ok: false, reason: verdict.reason };
   if (!unit) return { ok: false, reason: 'NO_GUIDANCE' };
   const kind = input.outcome;
-  if (kind !== 'REPAIRED_WITH_KIT' && kind !== 'REPLACEMENT_REQUIRED' && kind !== 'UNRESOLVED') {
+  if (
+    kind !== 'REPAIRED_WITH_KIT' &&
+    kind !== 'REPLACEMENT_REQUIRED' &&
+    kind !== 'UNRESOLVED' &&
+    kind !== 'NO_TROUBLE_FOUND'
+  ) {
     return { ok: false, reason: 'BAD_OUTCOME' };
   }
   const outcome: OutcomeKind = kind;

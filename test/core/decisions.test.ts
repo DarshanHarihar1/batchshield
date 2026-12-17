@@ -283,4 +283,52 @@ describe('decisions', () => {
     expect(partialPolicy.state).toBe('ELIGIBLE');
     expect(partialPolicy.missingKeys).toEqual([]);
   });
+
+  it('treats a confirmed out-of-warranty unit as not covered unless goodwill is allowed', () => {
+    const out = decideUnit(sample({ inWarranty: false }), family, active, T);
+    expect(out).toMatchObject({ state: 'NOT_COVERED', reasonCodes: ['OUT_OF_WARRANTY'], missingKeys: [] });
+
+    expect(decideUnit(sample(), family, active, T).state).toBe('ELIGIBLE');
+    expect(decideUnit(sample({ inWarranty: 'unknown' }), family, active, T).state).toBe('ELIGIBLE');
+    expect(decideUnit(sample({ inWarranty: true }), family, active, T).state).toBe('ELIGIBLE');
+    expect(decideUnit(sample({ inWarranty: false }), family, policy({ allowGoodwill: true }), T).state).toBe('ELIGIBLE');
+
+    const excluded = decideUnit(
+      sample({
+        inWarranty: false,
+        effectiveEvidence: effects({ PHYSICAL_DAMAGE: { status: 'CONFIRMED', value: true } }),
+      }),
+      family,
+      active,
+      T,
+    );
+    expect(excluded.reasonCodes).toEqual(['EXCLUDED_BY_RULE']);
+
+    const replaced = decideUnit(
+      sample({
+        inWarranty: false,
+        effectiveEvidence: effects({ REPLACEMENT_SHIPPED: { status: 'CONFIRMED', value: true } }),
+      }),
+      family,
+      active,
+      T,
+    );
+    expect(replaced.reasonCodes).toEqual(['ALREADY_REPLACED']);
+
+    const uncovered = decideUnit(
+      sample({
+        inWarranty: false,
+        effectiveEvidence: effects({ FAULT_CODE: { status: 'CONFIRMED', value: 'E-OTHER' } }),
+      }),
+      family,
+      active,
+      T,
+    );
+    expect(uncovered.reasonCodes).toEqual(['FAULT_NOT_COVERED']);
+
+    expect(decideUnit(sample({ inWarranty: false }), family, undefined, T)).toMatchObject({
+      state: 'NOT_COVERED',
+      reasonCodes: ['OUT_OF_WARRANTY'],
+    });
+  });
 });

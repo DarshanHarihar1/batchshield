@@ -122,7 +122,10 @@ function lot(now: string, accountId: string, over: Partial<Lot>): Lot {
 /** Demo lots and policy. Dates are offsets from `nowIso`. Throws if lots fail validateLots. */
 export function buildDemoSeed(nowIso: string, accountId: string): { lots: Lot[]; policy: Policy } {
   const lots: Lot[] = [
-    lot(nowIso, accountId, {}),
+    lot(nowIso, accountId, {
+      supplier: 'Northline Components',
+      componentLot: 'NC-RLY-2609',
+    }),
     lot(nowIso, accountId, {
       lotId: 'B25-11',
       serialPrefix: 'VH3-B2511-',
@@ -130,6 +133,8 @@ export function buildDemoSeed(nowIso: string, accountId: string): { lots: Lot[];
       shipStart: shift(nowIso, -200),
       shipEnd: shift(nowIso, -180),
       effectiveDate: shift(nowIso, -200),
+      supplier: 'Northline Components',
+      componentLot: 'NC-RLY-2511',
     }),
   ];
   const check = validateLots(lots);

@@ -24,6 +24,7 @@ import {
 } from '../core/index';
 import type { AppDeps } from './deps';
 import { executeActions } from './execute';
+import { lotRequestLink, notifyApprover } from './notify';
 
 export type InvestigationView = {
   investigation: Investigation;
@@ -287,6 +288,14 @@ export async function recompute(
 
       investigation = stamp(investigation, world.nowIso);
       await deps.putInvestigation(investigation);
+      if (proposal && !approval && paired.plan.remedy.length > 0) {
+        await notifyApprover({
+          investigation,
+          approverAccountId: paired.policy?.approverAccountId,
+          request: lotRequestLink(world, investigation.lotId),
+          deadlineMs: opts.deadlineMs,
+        }, deps);
+      }
       investigations.push({
         investigation,
         plan: paired.plan,

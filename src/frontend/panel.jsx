@@ -52,7 +52,10 @@ const REASON_TEXT = {
   NOT_VISIBLE: "You can't see every ticket in this lot.",
   NO_GUIDANCE: 'This unit has no routing guidance to record against.',
   NOT_ACTIVE: 'This unit is under review, so the outcome cannot be recorded.',
-  BAD_OUTCOME: 'Choose repaired with kit, replacement required, or unresolved.',
+  BAD_OUTCOME: 'Choose repaired with kit, replacement required, no trouble found, or unresolved.',
+  NOT_ALLOWED: 'You cannot change this.',
+  BAD_STATUS: 'Choose one of the listed options.',
+  BAD_NOTE: 'Keep the note under 500 characters.',
   NO_INVESTIGATION: 'There is no open investigation for this request.',
 };
 
@@ -91,6 +94,7 @@ function outcomeText(kind) {
   if (kind === 'REPAIRED_WITH_KIT') return 'repaired with kit';
   if (kind === 'REPLACEMENT_REQUIRED') return 'replacement required';
   if (kind === 'UNRESOLVED') return 'unresolved';
+  if (kind === 'NO_TROUBLE_FOUND') return 'no trouble found';
   return '';
 }
 
@@ -163,7 +167,45 @@ function statusLine(view) {
     : view.proposal && view.proposal.status === 'PENDING'
       ? 'Awaiting approval'
       : 'No routing actions ready';
-  return `${status} · ${notes} routing notes · Proposed estimate ${money(view.money.proposedCents)} · Applied estimate ${money(view.money.appliedCents)} · Under review estimate ${money(view.money.underReviewCents)} · Confirmed estimate ${money(view.money.confirmedCents)}`;
+  return `${status} · ${notes} routing notes · Proposed estimate ${money(view.money.proposedCents)} · Applied estimate ${money(view.money.appliedCents)} · Under review estimate ${money(view.money.underReviewCents)} · Realised estimate ${money(view.money.confirmedCents)}`;
+}
+
+function containmentLabel(status) {
+  if (status === 'QUARANTINE') return 'Quarantine';
+  if (status === 'INSPECT_BEFORE_USE') return 'Inspect before use';
+  if (status === 'CONTAINED') return 'Contained';
+  return 'No hold';
+}
+
+function safetyLabel(status) {
+  if (status === 'NOT_SAFETY') return 'Not a safety issue';
+  if (status === 'POSSIBLE_REPORTABLE') return 'Possible reportable hazard';
+  return 'Not assessed';
+}
+
+function newReportsLine(count) {
+  const n = Number(count) || 0;
+  return n === 1 ? '1 new report since the hold' : `${n} new reports since the hold`;
+}
+
+function safetySetLine(safety) {
+  const date = when(safety.setAt);
+  if (typeof safety.daysAfterFirstReport !== 'number') return `set ${date}`;
+  return `set ${date} · ${safety.daysAfterFirstReport} days after first report`;
+}
+
+function lotSource(view) {
+  const parts = [];
+  if (view.supplier) parts.push(`Supplier ${view.supplier}`);
+  if (view.componentLot) parts.push(`component lot ${view.componentLot}`);
+  return parts.join(' · ');
+}
+
+function holdActive(containment) {
+  if (!containment) return false;
+  return containment.status === 'QUARANTINE'
+    || containment.status === 'INSPECT_BEFORE_USE'
+    || containment.status === 'CONTAINED';
 }
 
 function assumption(pricing) {
@@ -187,12 +229,20 @@ const App = () => {
   const [sourceRef, setSourceRef] = useState('');
   const [formError, setFormError] = useState('');
   const [rovoOn, setRovoOn] = useState(false);
+  const [holdNote, setHoldNote] = useState('');
+  const [noteDirty, setNoteDirty] = useState(false);
+  const [holdError, setHoldError] = useState('');
+  const [safetyError, setSafetyError] = useState('');
   const saving = useRef(false);
 
   const refresh = async () => {
     setLoading(true);
     setError('');
     setErrorTitle("Couldn't refresh.");
+    setNoteDirty(false);
+    setHoldNote('');
+    setHoldError('');
+    setSafetyError('');
     try {
       setView(await invoke('bsPanel'));
     } catch (err) {
@@ -266,6 +316,37 @@ const App = () => {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const onContainment = async (status) => {
+    if (!view || !view.containment || saving.current) return;
+    saving.current = true;
+    setHoldError('');
+    const note = noteDirty ? holdNote : (view.containment.note || '');
+    try {
+      const result = await invoke('bsSetContainment', { status, note });
+      await refresh();
+      if (result && result.ok === false) setHoldError(reasonText(result.reason));
+    } catch (err) {
+      setHoldError(err instanceof Error ? err.message : String(err));
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const onSafety = async (status) => {
+    if (saving.current) return;
+    saving.current = true;
+    setSafetyError('');
+    try {
+      const result = await invoke('bsSetSafety', { status });
+      await refresh();
+      if (result && result.ok === false) setSafetyError(reasonText(result.reason));
+    } catch (err) {
+      setSafetyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -345,6 +426,14 @@ const App = () => {
             <Text>{`Partial view: ${view.visibleCount} of ${view.totalCount} tickets visible`}</Text>
             <Text>Approval is disabled in a partial view.</Text>
           </SectionMessage>
+          {lotSource(view) ? <Text>{lotSource(view)}</Text> : null}
+          {holdActive(view.containment) ? (
+            <Stack space="space.050">
+              <Text>{`Hold: ${containmentLabel(view.containment.status)}`}</Text>
+              {view.containment.note ? <Text>{view.containment.note}</Text> : null}
+              <Text>{newReportsLine(view.containment.newReports)}</Text>
+            </Stack>
+          ) : null}
           <UnitTable units={units} onConfirm={null} />
         </Stack>
       ) : null}
@@ -363,8 +452,53 @@ const App = () => {
       {view && view.state === 'INVESTIGATION' ? (
         <Stack space="space.200">
           <Text>{view.investigationKey === 'restricted' ? 'Investigation restricted' : view.investigationKey ? `Investigation ${view.investigationKey}` : 'Investigation not opened'}</Text>
-          <Text>{view.safetyReviewKey === 'restricted' ? 'Safety review restricted' : view.safetyReviewKey ? `Safety review ${view.safetyReviewKey}` : 'Safety review not opened'}</Text>
+          <Text>{view.safetyReviewKey === 'restricted' ? 'Safety assessment restricted' : view.safetyReviewKey ? `Safety assessment ${view.safetyReviewKey}` : 'Safety assessment not opened'}</Text>
           <Text>{`Policy ${view.policyTitle} ${view.policyRevision}`}</Text>
+          {lotSource(view) ? <Text>{lotSource(view)}</Text> : null}
+          {holdActive(view.containment) ? (
+            <Stack space="space.050">
+              <Text>{`Hold: ${containmentLabel(view.containment.status)}`}</Text>
+              {view.containment.note ? <Text>{view.containment.note}</Text> : null}
+              <Text>{newReportsLine(view.containment.newReports)}</Text>
+            </Stack>
+          ) : null}
+          {view.containment && view.containment.canSet ? (
+            <Stack space="space.050">
+              <Heading as="h3">Hold</Heading>
+              <Text>{containmentLabel(view.containment.status)}</Text>
+              <Label labelFor="bs-hold-note">Note</Label>
+              <Textfield
+                id="bs-hold-note"
+                key={`note-${view.containment.setAt || 'none'}`}
+                defaultValue={view.containment.note || ''}
+                onChange={(event) => {
+                  setNoteDirty(true);
+                  setHoldNote(readValue(event));
+                }}
+              />
+              {holdError ? <ErrorMessage>{holdError}</ErrorMessage> : null}
+              <Button onClick={() => onContainment('NONE')}>No hold</Button>
+              <Button onClick={() => onContainment('QUARANTINE')}>Quarantine</Button>
+              <Button onClick={() => onContainment('INSPECT_BEFORE_USE')}>Inspect before use</Button>
+              <Button onClick={() => onContainment('CONTAINED')}>Contained</Button>
+            </Stack>
+          ) : null}
+          {view.safety ? (
+            <Stack space="space.050">
+              <Heading as="h3">Safety assessment</Heading>
+              <Text>{safetyLabel(view.safety.status)}</Text>
+              <Text>Suspected signal, not a confirmed defect.</Text>
+              {view.safety.setAt ? <Text>{safetySetLine(view.safety)}</Text> : null}
+              {view.safety.canSet ? (
+                <Stack space="space.050">
+                  {safetyError ? <ErrorMessage>{safetyError}</ErrorMessage> : null}
+                  <Button onClick={() => onSafety('NOT_ASSESSED')}>Not assessed</Button>
+                  <Button onClick={() => onSafety('NOT_SAFETY')}>Not a safety issue</Button>
+                  <Button onClick={() => onSafety('POSSIBLE_REPORTABLE')}>Possible reportable hazard</Button>
+                </Stack>
+              ) : null}
+            </Stack>
+          ) : null}
 
           <Heading as="h3">Signal</Heading>
           <Text>{headline(view.signal)}</Text>
@@ -532,6 +666,7 @@ function OutcomeCell({ unit, onOutcome }) {
       {label ? <Text>{label}</Text> : null}
       <Button onClick={() => onOutcome(unit, 'REPAIRED_WITH_KIT')}>Repaired with kit</Button>
       <Button onClick={() => onOutcome(unit, 'REPLACEMENT_REQUIRED')}>Replacement required</Button>
+      <Button onClick={() => onOutcome(unit, 'NO_TROUBLE_FOUND')}>No trouble found</Button>
       <Button onClick={() => onOutcome(unit, 'UNRESOLVED')}>Unresolved</Button>
     </Stack>
   );

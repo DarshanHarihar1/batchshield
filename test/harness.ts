@@ -38,7 +38,7 @@ export type CustomerRequest = {
   fields: Record<string, unknown>;
   created: string;
 };
-export type HarnessComment = { id: string; issueId: string; body: string; plain: boolean };
+export type HarnessComment = { id: string; issueId: string; body: string; plain: boolean; approver?: boolean };
 type Link = { id: string; inwardId: string; outwardId: string };
 
 function copyInvestigation(inv: Investigation): Investigation {
@@ -99,6 +99,8 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
   const comments: HarnessComment[] = [];
   const links: Link[] = [];
   const hidden = new Set<string>();
+  const assignees = new Map<string, string>();
+  const origin = 'https://example.atlassian.net';
   let writes = 0;
   let afterWrite: (action: PlannedAction) => void = () => {};
 
@@ -113,10 +115,16 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
   const paired = (link: Link, a: string, b: string) =>
     (link.inwardId === a && link.outwardId === b) || (link.inwardId === b && link.outwardId === a);
 
-  const pushComment = (issueId: string, body: string, plain: boolean) => {
+  const pushComment = (issueId: string, body: string, plain: boolean, approver = false) => {
     writes += 1;
     seq += 1;
-    const comment = { id: `c-${seq}`, issueId, body, plain };
+    const comment: HarnessComment = {
+      id: `c-${seq}`,
+      issueId,
+      body,
+      plain,
+      ...(approver ? { approver: true } : {}),
+    };
     comments.push(comment);
     return { id: comment.id };
   };
@@ -199,6 +207,19 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
         .filter((comment) => comment.issueId === issueId && comment.body.includes(marker(actionId)))
         .map((comment) => ({ id: comment.id })),
     }),
+    readIssueAssignment: async (issueId) => {
+      const assigneeAccountId = assignees.get(issueId);
+      return { origin, ...(assigneeAccountId ? { assigneeAccountId } : {}) };
+    },
+    assignIssue: async (issueId, accountId) => {
+      writes += 1;
+      assignees.set(issueId, accountId);
+    },
+    postApproverComment: async (input) => {
+      const href = input.requestHref ? ` ${input.requestHref}` : '';
+      const body = `@${input.mentionAccountId} A routing plan is waiting for your approval. Open request ${input.requestKey}${href}. ${input.marker}`;
+      return pushComment(input.issueId, body, false, true);
+    },
     linkIssues: async (inwardId, outwardId) => {
       writes += 1;
       seq += 1;
@@ -326,6 +347,7 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
     deletedProjects,
     issues,
     comments,
+    assignees,
     links,
     approvals,
     hidden,
