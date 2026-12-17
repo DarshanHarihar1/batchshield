@@ -1,10 +1,31 @@
 import api, { route } from '@forge/api';
-import Resolver from '@forge/resolver';
 import { kvs } from '@forge/kvs';
-import { createS7Form, inspectForms } from './forms.js';
-import { INV_PROJECT } from './triggers.js';
-import { probe } from './probe';
+import Resolver from '@forge/resolver';
+import {
+  buildUnits,
+  computeSignal,
+  decideUnit,
+  validateLots,
+} from '../../../packages/core/src/index';
+import { findFieldIdsByName, getFieldOptions, searchIssueIds } from './adapters/jira';
+import {
+  getActivePolicy,
+  getConfig,
+  listCurrentLots,
+  listExtraEvidence,
+  listTickets,
+  putLot,
+  putPolicy,
+  setConfig,
+} from './adapters/kvs';
+import { detectConfig, missingBsFields } from './application/config';
+import { buildDemoSeed } from './application/demo-seed';
+import { ingestTicket } from './application/ingest-ticket';
 import { runLockTest } from './lock.js';
+import { intakeDeps } from './triggers';
+
+// ponytail: spike constant; the real setup stores the investigation project key in config.
+const INV_PROJECT = 'BSI';
 
 const resolver = new Resolver();
 
@@ -21,11 +42,96 @@ resolver.define('runLockTest', async () => {
   return runLockTest();
 });
 
-resolver.define('s7Inspect', async () => inspectForms());
+resolver.define('bsConfigure', async ({ payload }) => {
+  const rawKey = payload && typeof payload.projectKey === 'string' ? payload.projectKey.trim() : '';
+  const projectKey = rawKey || 'RMA';
+  const project = await userJson(route`/rest/api/3/project/${projectKey}`);
+  const projectId = project && (typeof project.id === 'string' || typeof project.id === 'number')
+    ? String(project.id)
+    : '';
+  if (!projectId) throw new Error('project id missing');
+  const config = await detectConfig(projectId, {
+    findFieldIdsByName,
+    getFieldOptions,
+    getConfig,
+  });
+  await setConfig(config);
+  return { config, missingFields: missingBsFields(config.mapping) };
+});
 
-resolver.define('s7Create', async () => createS7Form());
+resolver.define('bsLoadDemoLots', async ({ context }) => {
+  const accountId = context && typeof context.accountId === 'string' ? context.accountId : '';
+  if (!accountId) throw new Error('no account id');
+  const { lots, policy } = buildDemoSeed(new Date().toISOString(), accountId);
+  const check = validateLots(lots);
+  if (!check.ok) throw new Error(check.errors.join('; '));
+  for (const lot of lots) await putLot(lot);
+  await putPolicy(policy);
+  return { lots, policy };
+});
 
-resolver.define('coreProbe', async () => ({ core: probe() }));
+resolver.define('bsReingest', async () => {
+  const config = await getConfig();
+  const counts = { STORED: 0, UNCHANGED: 0, REJECTED: 0, NOT_FOUND: 0 };
+  if (!config) return { counts, total: 0, error: 'no-config' };
+  const ids = [];
+  for (const projectId of config.mapping.projectIds) {
+    const found = await searchIssueIds(`project = ${projectId} ORDER BY created ASC`);
+    ids.push(...found);
+  }
+  const deps = intakeDeps(config);
+  for (const id of ids) {
+    const result = await ingestTicket(id, deps);
+    counts[result.outcome] += 1;
+  }
+  return { counts, total: ids.length };
+});
+
+resolver.define('bsState', async () => {
+  const config = await getConfig();
+  const records = await listTickets();
+  const extra = await listExtraEvidence();
+  const lots = await listCurrentLots();
+  const now = new Date().toISOString();
+  const installationId = config && config.installationId ? config.installationId : '';
+  const built = buildUnits(records.map((record) => record.ticket), extra, lots, installationId);
+  const lotById = new Map(lots.map((lot) => [lot.lotId, lot]));
+  const policies = new Map();
+  const units = [];
+  for (const unit of built.units) {
+    const lot = unit.lot.status === 'RESOLVED' ? lotById.get(unit.lot.lotId) : undefined;
+    let policy;
+    if (lot) {
+      if (policies.has(lot.componentFamily)) policy = policies.get(lot.componentFamily);
+      else {
+        policy = await getActivePolicy(lot.componentFamily);
+        policies.set(lot.componentFamily, policy);
+      }
+    }
+    const decision = decideUnit(unit, lot, policy, now);
+    units.push({
+      serial: unit.serial,
+      unitId: unit.unitId,
+      lot: unit.lot,
+      observedAt: unit.observedAt,
+      ticketKeys: unit.ticketKeys,
+      state: decision.state,
+      reasonCodes: decision.reasonCodes,
+      missingKeys: decision.missingKeys,
+      evidence: unit.effectiveEvidence.map((item) => ({
+        key: item.key,
+        status: item.status,
+        value: item.value,
+      })),
+    });
+  }
+  return {
+    tickets: records.length,
+    units,
+    unresolved: built.unresolved,
+    signals: lots.map((lot) => computeSignal(lot, built.units, now)),
+  };
+});
 
 function parseBody(text) {
   if (!text) return null;
@@ -34,6 +140,20 @@ function parseBody(text) {
   } catch {
     return text;
   }
+}
+
+async function userJson(path) {
+  const response = await api.asUser().requestJira(path, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  const text = await response.text();
+  const body = parseBody(text);
+  if (response.status < 200 || response.status >= 300) {
+    const messages = body && Array.isArray(body.errorMessages) ? body.errorMessages.join('; ') : '';
+    throw new Error(messages ? `Jira ${response.status}: ${messages}` : `Jira ${response.status}`);
+  }
+  return body;
 }
 
 function invKeysFrom(body) {
