@@ -3,7 +3,8 @@ import type { Investigation } from '../src/core/index';
 import { advanceDemoRun, cleanupDemoRun } from '../src/application/demo-run';
 import { EU_PROJECT_KEY, demoMarker } from '../src/application/demo-seed';
 import { importLots, parseLotsCsv } from '../src/application/lots-import';
-import { loadReadiness } from '../src/application/readiness';
+import { BS_FIELDS, type BsConfig } from '../src/application/config';
+import { isProvisionedSite, loadReadiness } from '../src/application/readiness';
 import { listUnresolved } from '../src/application/unresolved';
 import { T, mapping, normalize, raw } from './core/fixture';
 import { harness } from './harness';
@@ -272,6 +273,42 @@ describe('setup', () => {
     expect(byId.get('approver')).toMatchObject({ ok: false });
     expect(byId.get('lots')).toMatchObject({ ok: false, fix: 'Import lots or start the demo run' });
     expect(byId.get('llm')).toMatchObject({ ok: true, note: 'Template wording will be used' });
+    expect(report.provisioned).toBe(false);
+  });
+
+  it('treats stored projects and readiness fields as provisioned', async () => {
+    const fields: BsConfig['mapping']['fields'] = {};
+    const fieldIds: Record<string, string> = {};
+    for (const row of BS_FIELDS) {
+      fields[row.field] = `id-${row.field}`;
+      fieldIds[row.name] = `id-${row.field}`;
+    }
+    const config: BsConfig = {
+      installationId: 'install-1',
+      mapping: { projectIds: ['10001'], fields },
+      faultCodes: [],
+      investigationProjectKey: 'BSI',
+    };
+    expect(isProvisionedSite(config, fieldIds)).toBe(true);
+    expect(isProvisionedSite({ ...config, investigationProjectKey: '  ' }, fieldIds)).toBe(false);
+    expect(isProvisionedSite({ ...config, mapping: { projectIds: [], fields } }, fieldIds)).toBe(false);
+    expect(isProvisionedSite(config, {})).toBe(false);
+    expect(isProvisionedSite(undefined, fieldIds)).toBe(false);
+
+    const report = await loadReadiness('RMA', 'BSI', 'admin', {
+      getConfig: async () => config,
+      findFieldIdsByName: async () => fieldIds,
+      fieldsOnScreens: async () => Object.values(fields).filter((id): id is string => typeof id === 'string'),
+      serviceDesk: async () => ({ serviceDesk: true, requestTypes: [] }),
+      intakeFormCovers: async () => false,
+      appCanCreateIssues: async () => true,
+      accountGroups: async () => ['jira-servicemanagement-users'],
+      listCurrentLots: async () => [],
+      getActivePolicy: async () => undefined,
+      pingLlm: async () => true,
+    });
+    expect(report.provisioned).toBe(true);
+    expect(report.items.find((item) => item.id === 'fields')?.ok).toBe(true);
   });
 
   it('lists the batch-only request as unresolved', async () => {

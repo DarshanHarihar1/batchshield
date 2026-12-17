@@ -341,12 +341,18 @@ function lotLine(view) {
   return signal.product ? `Lot ${signal.lotId} · ${signal.product}` : `Lot ${signal.lotId}`;
 }
 
-function evidenceLine(row) {
+export function requestBrowsePath(issueKey) {
+  return `/browse/${issueKey}`;
+}
+
+/** Label: value · confirmed|unconfirmed|missing. The colon stays when the value is empty. */
+export function evidenceLine(row) {
   const label = evidenceLabel(row.key);
   if (!label) return '';
   const value = evidenceValue(row);
   const status = evidenceStatusLabel(row.status).toLowerCase();
-  return value ? `${label}: ${value} · ${status}` : `${label} · ${status}`;
+  if (!status) return '';
+  return value ? `${label}: ${value} · ${status}` : `${label}: · ${status}`;
 }
 
 function groupUnits(units) {
@@ -1227,6 +1233,20 @@ function UnitList({ units, busy, onConfirm, onDraft, onOutcome, draftNotes }) {
   );
 }
 
+function EvidenceLines({ evidence }) {
+  const lines = evidence
+    .map((row, index) => ({ key: `${row.key || 'evidence'}-${index}`, line: evidenceLine(row) }))
+    .filter((row) => row.line);
+  if (lines.length === 0) return null;
+  return (
+    <Stack space="space.050">
+      {lines.map((row) => (
+        <Text key={row.key}>{row.line}</Text>
+      ))}
+    </Stack>
+  );
+}
+
 function UnitCard({ unit, busy, note, onConfirm, onDraft, onOutcome }) {
   const reason = why(unit);
   const evidence = Array.isArray(unit.evidence) ? unit.evidence : [];
@@ -1247,13 +1267,17 @@ function UnitCard({ unit, busy, note, onConfirm, onDraft, onOutcome }) {
           {reason ? <Text>{reason}</Text> : null}
         </Inline>
         {requests.length > 0 ? (
-          <Text size="small" color="color.text.subtle">{`Requests ${requests.join(', ')}`}</Text>
+          <Text size="small" color="color.text.subtle">
+            {'Requests '}
+            {requests.map((issueKey, index) => (
+              <React.Fragment key={`${issueKey}-${index}`}>
+                {index > 0 ? ', ' : null}
+                <Link href={requestBrowsePath(issueKey)}>{issueKey}</Link>
+              </React.Fragment>
+            ))}
+          </Text>
         ) : null}
-        {evidence.map((row) => {
-          const line = evidenceLine(row);
-          if (!line) return null;
-          return <Text key={row.key || line}>{line}</Text>;
-        })}
+        <EvidenceLines evidence={evidence} />
         {showActions ? (
           <Inline space="space.100" alignBlock="end" shouldWrap>
             {onConfirm ? (

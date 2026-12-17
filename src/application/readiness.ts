@@ -46,7 +46,22 @@ export type ReadinessDeps = {
 export type ReadinessReport = {
   items: ReadinessItem[];
   policy: PolicyForm | null;
+  /** Stored config names both projects and the readiness fields exist. */
+  provisioned: boolean;
 };
+
+/** Step 1 is done when config has the RMA project, the investigation project, and every readiness field. */
+export function isProvisionedSite(config: BsConfig | undefined, fieldIds: Record<string, string>): boolean {
+  if (!config) return false;
+  const rma = config.mapping.projectIds.some((id) => typeof id === 'string' && id.trim().length > 0);
+  const investigation = typeof config.investigationProjectKey === 'string' && config.investigationProjectKey.trim().length > 0;
+  const mapped = missingBsFields(config.mapping).length === 0;
+  const fieldsExist = BS_FIELDS.every((row) => {
+    const id = fieldIds[row.name];
+    return typeof id === 'string' && id.length > 0;
+  });
+  return rma && investigation && mapped && fieldsExist;
+}
 
 function item(
   id: string,
@@ -215,5 +230,9 @@ export async function loadReadiness(
     item('llm', true, 'LLM reachable', llmOk ? {} : { note: 'Template wording will be used' }),
   ];
 
-  return { items, policy: onePolicy ? policyForm(onePolicy) : null };
+  return {
+    items,
+    policy: onePolicy ? policyForm(onePolicy) : null,
+    provisioned: isProvisionedSite(config, fieldIds),
+  };
 }

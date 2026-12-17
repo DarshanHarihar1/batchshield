@@ -8,7 +8,8 @@ import {
   type EvidencePackUnit,
 } from '../src/application/evidence-pack';
 import { EVIDENCE_KEYS, type EvidenceKey } from '../src/core/index';
-import { lotsOverview, type LotsPageFull } from '../src/application/lot-status';
+import { approve } from '../src/application/approve';
+import { lotsOverview, planColumnLabel, type LotsPageFull } from '../src/application/lot-status';
 import type { AppDeps } from '../src/application/deps';
 import { recompute } from '../src/application/recompute';
 import { S } from './core/fixture';
@@ -145,6 +146,19 @@ describe('lots page', () => {
     expect(other.canPack).toBe(false);
     expect(other.containment).toBe('No hold');
     expect(other.safety).toBe('Not assessed');
+    expect(other.plan).toBe('Nothing to approve');
+  });
+
+  it('says applied after guidance is on the units and nothing is pending', async () => {
+    const h = harness();
+    await recomputeNow(h.deps);
+    const proposalId = (await h.lot()).latestProposalId;
+    if (!proposalId) throw new Error('missing proposal');
+    const approved = await approve({ proposalId }, 'admin', h.deps);
+    expect(approved.ok).toBe(true);
+    const suspected = fullRow((await lotsOverview(h.deps)).lots, 'B26-09');
+    expect(suspected.proposalStatus).toBe('NONE');
+    expect(suspected.plan).toBe('Applied');
   });
 
   it('hides the row when a request in the lot is hidden, and says restricted for a hidden investigation', async () => {
