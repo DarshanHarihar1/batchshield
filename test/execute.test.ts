@@ -212,4 +212,30 @@ describe('executeActions', () => {
     expect(h.writes).toBe(0);
     expect(h.ledger.find((entry) => entry.actionId === 'a')?.status).toBe('UNCERTAIN');
   });
+
+  it('retries keep the first uncertain time, so creation resumes 5 minutes after it', async () => {
+    const h = harness();
+    let now = NOW;
+    h.deps.nowMs = () => now;
+    await h.deps.putLedger({
+      actionId: 'a',
+      investigationId: 'inv-1',
+      kind: 'CREATE_INVESTIGATION',
+      actionDigest: 'dig-a',
+      status: 'UNCERTAIN',
+      actor: 'APP',
+      attempts: 1,
+      updatedAt: new Date(NOW).toISOString(),
+    });
+    for (let minute = 1; minute <= 4; minute += 1) {
+      now = NOW + minute * 60_000;
+      const result = await run(h, [action('a')], now + 60_000);
+      expect(result.stopped?.reason).toBe('UNCERTAIN');
+    }
+    expect(h.writes).toBe(0);
+    now = NOW + 5 * 60_000 + 1;
+    const result = await run(h, [action('a')], now + 60_000);
+    expect(result.applied).toEqual(['a']);
+    expect(h.writes).toBe(1);
+  });
 });

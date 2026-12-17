@@ -187,11 +187,12 @@ export async function executeActions(
     const previousUpdatedAt = prev?.updatedAt;
     const attempts = (prev?.attempts ?? 0) + 1;
     const intent = entryFor(action, 'INTENT', attempts, iso(deps.nowMs()), extra);
-    await deps.putLedger(intent);
+    // Retries of an uncertain action keep its first time, so the 5-minute wait below can end.
+    if (!reconciling) await deps.putLedger(intent);
 
     const search = await searchMarkers(action, investigation, deps);
     if (!search.complete) {
-      await deps.putLedger(entryFor(action, 'UNCERTAIN', attempts, iso(deps.nowMs()), extra));
+      if (!reconciling) await deps.putLedger(entryFor(action, 'UNCERTAIN', attempts, iso(deps.nowMs()), extra));
       return stop(index, action.actionId, 'UNCERTAIN');
     }
     if (search.found.length > 1) {
@@ -207,14 +208,15 @@ export async function executeActions(
       const previousMs = previousUpdatedAt ? Date.parse(previousUpdatedAt) : Number.NaN;
       const young = Number.isFinite(previousMs) && deps.nowMs() - previousMs < FIVE_MIN_MS;
       if (reconciling && ISSUE_KINDS.has(action.kind) && young) {
-        await deps.putLedger(entryFor(action, 'UNCERTAIN', attempts, iso(deps.nowMs()), extra));
         return stop(index, action.actionId, 'UNCERTAIN');
       }
+      if (reconciling) await deps.putLedger(intent);
       try {
         artifact = await writeOnce(action, investigation, deps);
         deps.afterWrite?.(action);
       } catch (error) {
         const status = httpStatusOf(error);
+        console.warn(JSON.stringify({ bs: 'write-failed', kind: action.kind, status: status ?? null, message: String((error as Error)?.message ?? error).slice(0, 300) }));
         if (status !== undefined && status >= 400 && status < 500) {
           await deps.putLedger(entryFor(action, 'FAILED', attempts, iso(deps.nowMs()), {
             ...extra,
