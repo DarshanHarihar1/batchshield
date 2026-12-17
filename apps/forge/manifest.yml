@@ -1,4 +1,4 @@
-# ponytail: day-1 spike manifest (S1a, S5, S9). Grows into PLAN.md §13; keys already match the final ones.
+# ponytail: day-1 spike manifest (S1a, S5, S7, S9). Grows into PLAN.md §13; keys already match the final ones.
 modules:
   rovo:agent:
     - key: bs-agent
@@ -33,7 +33,24 @@ modules:
       resolver:
         function: resolver
       render: native
+  jira:adminPage:
+    - key: bs-setup
+      title: BatchShield setup
+      resource: setup-ui
+      resolver:
+        function: resolver
+      render: native
+  trigger:
+    - key: bs-issue-events
+      function: on-issue-event
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
   function:
+    - key: on-issue-event
+      handler: triggers.onIssueEvent
     - key: resolver
       handler: index.handler
     - key: act-spike-note
@@ -59,12 +76,17 @@ app:
 resources:
   - key: panel-ui
     path: src/frontend/panel.jsx
+  - key: setup-ui
+    path: src/frontend/setup.jsx
   - key: static
     path: static
 permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - read:jira-user
+    - manage:jira-configuration
+    - manage:jira-project
     - read:servicedesk-request
     - write:servicedesk-request
     - storage:app
