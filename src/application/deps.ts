@@ -74,6 +74,10 @@ export type AppDeps = {
   findLink(as: AsWho, issueId: string, otherIssueId: string): Promise<MarkerSearch>;
   visibleIssueIds(issueIds: string[]): Promise<Set<string>>;
   canSeeIssue(issueId: string): Promise<boolean>;
+  /** Display name for an account, as the invoking user. Empty when Jira returns none. */
+  displayName(accountId: string): Promise<string>;
+  /** CSV attachment on an issue the caller can see. Href is the attachment content URL. */
+  attachIssueFile(issueId: string, filename: string, csv: string): Promise<{ id: string; filename: string; href: string }>;
   /** Issue key to id, as the invoking user. Undefined when Jira does not return the issue. */
   lookupIssueByKey?(issueKey: string): Promise<{ id: string; key: string } | undefined>;
   nowMs(): number;

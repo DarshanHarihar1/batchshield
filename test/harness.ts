@@ -97,6 +97,7 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
   const deleted: { as: 'app' | 'user'; issueId: string }[] = [];
   let demoRun: DemoRunRecord | undefined;
   const comments: HarnessComment[] = [];
+  const attachments: { issueId: string; filename: string; body: string }[] = [];
   const links: Link[] = [];
   const hidden = new Set<string>();
   const assignees = new Map<string, string>();
@@ -233,6 +234,13 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
     }),
     visibleIssueIds: async (issueIds) => new Set(issueIds.filter((id) => !hidden.has(id))),
     canSeeIssue: async (issueId) => !hidden.has(issueId),
+    displayName: async (accountId) => (accountId ? `Name ${accountId}` : ''),
+    attachIssueFile: async (issueId, filename, csv) => {
+      if (hidden.has(issueId)) throw new Error('Jira 404');
+      seq += 1;
+      attachments.push({ issueId, filename, body: csv });
+      return { id: `att-${seq}`, filename, href: `${origin}/rest/api/3/attachment/content/${seq}` };
+    },
     nowMs: () => now,
     afterWrite: (action) => {
       afterWrite(action);
@@ -347,6 +355,7 @@ export function harness(options?: { seeded?: boolean; rmaeuExists?: boolean }) {
     deletedProjects,
     issues,
     comments,
+    attachments,
     assignees,
     links,
     approvals,

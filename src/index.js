@@ -33,6 +33,8 @@ import { listUnresolved } from './application/unresolved';
 import { draftEvidenceRequest } from './application/agent';
 import { draftPanelMessage, panelView } from './application/viewer';
 import { evidenceRequestWording } from './adapters/llm';
+import { attachEvidencePack } from './application/evidence-pack';
+import { lotsOverview } from './application/lot-status';
 import { intakeDeps } from './triggers';
 import { provisionIntakeForm } from './setup/intake-form';
 import { buildDemoDeps, buildDeps, provisionDeps, readinessDeps, signalFilterDeps } from './wiring';
@@ -65,6 +67,14 @@ function issueIdFrom(context) {
 function payloadOf(payload) {
   return payload && typeof payload === 'object' ? payload : {};
 }
+
+resolver.define('bsLots', async () => lotsOverview(buildDeps()));
+
+resolver.define('bsEvidencePack', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const lotId = typeof body.lotId === 'string' ? body.lotId : '';
+  return attachEvidencePack({ lotId, accountId: accountIdFrom(context) }, buildDeps());
+});
 
 resolver.define('bsPanel', async ({ context }) => {
   const issueId = issueIdFrom(context);

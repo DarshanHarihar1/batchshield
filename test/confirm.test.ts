@@ -82,6 +82,10 @@ function deps() {
     findLink: async () => ({ complete: true, found: [] }),
     visibleIssueIds: async (ids) => new Set(ids),
     canSeeIssue: async () => true,
+    displayName: async () => '',
+    attachIssueFile: async () => {
+      throw new Error('unexpected attachment');
+    },
     nowMs: () => Date.parse(T),
   };
   return { app, evidence };
