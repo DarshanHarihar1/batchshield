@@ -34,11 +34,7 @@ const App = () => {
   const openAgent = async () => {
     setRovoError('');
     try {
-      const enabled = await rovo.isEnabled();
-      if (!enabled) {
-        setRovoError('Rovo is not enabled on this site.');
-        return;
-      }
+      // ponytail: rovo.isEnabled() returned false on a site where Rovo is on (Dec 17); call open() and surface real errors.
       await rovo.open({
         type: 'forge',
         agentKey: 'bs-agent',

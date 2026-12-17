@@ -8,11 +8,14 @@ function errorText(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// ponytail: CES integer attributes reject Date.now() milliseconds; expiresAt is epoch SECONDS.
+const sec = (ms) => Math.floor(ms / 1000);
+
 function lockValue(key, owner, expiresAt) {
   return {
     investigationId: key,
     owner,
-    expiresAt,
+    expiresAt: sec(expiresAt),
   };
 }
 
@@ -61,7 +64,7 @@ export async function runLockTest() {
     await kvs.transact()
       .set(key, lockValue(key, 'B', now + 60000), {
         entityName: ENTITY,
-        conditions: new Filter().and('expiresAt', FilterConditions.lessThan(now)),
+        conditions: new Filter().and('expiresAt', FilterConditions.lessThan(sec(now))),
       })
       .execute();
     record(results, 'c', 'failure', 'success', false);
@@ -76,7 +79,7 @@ export async function runLockTest() {
     await kvs.transact()
       .set(key, lockValue(key, 'B', now + 60000), {
         entityName: ENTITY,
-        conditions: new Filter().and('expiresAt', FilterConditions.lessThan(now)),
+        conditions: new Filter().and('expiresAt', FilterConditions.lessThan(sec(now))),
       })
       .execute();
     const stored = await readLock(key);
