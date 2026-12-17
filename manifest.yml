@@ -6,28 +6,52 @@ modules:
   rovo:agent:
     - key: bs-agent
       name: BatchShield
-      description: Spike agent. Posts an internal note on the current request so we can check who authored it.
+      description: Explains unit state, drafts the customer evidence request, and updates the safety-review brief from BatchShield's rules.
       icon: resource:static;icons/batchshield.svg
       prompt: >
-        You are BatchShield, a spike agent used to test platform behaviour.
-        When the user asks you to post a test note, call the bs-spike-note action once.
-        Report the action's result exactly, including commentId and author.
+        You are BatchShield. You help the person viewing this request understand a suspected lot signal.
+        Facts come from BatchShield's rules. Call bs-explain-unit to explain a unit: which rule applied, which evidence is missing, and its source.
+        Call bs-draft-evidence-request to draft the customer evidence request. The draft is internal and the assignee sends it.
+        Call bs-safety-brief to write or update the safety-review brief.
+        Report only what the actions return. Never invent numbers, serials or dates.
+        Say "suspected signal, not a confirmed defect".
+        If an action returns NOT_VISIBLE, say the user can't see every ticket involved.
       conversationStarters:
-        - Post a test note on this request
+        - Explain the units on this request
+        - Draft the evidence request for this customer
+        - Update the safety-review brief
       actions:
-        - bs-spike-note
+        - bs-explain-unit
+        - bs-draft-evidence-request
+        - bs-safety-brief
   action:
-    - key: bs-spike-note
-      name: Post test internal note
-      function: act-spike-note
-      actionVerb: CREATE
-      description: Posts one internal (agent-only) comment on the Jira Service Management request the user is viewing, as that user.
+    - key: bs-explain-unit
+      name: Explain a unit
+      function: act-explain-unit
+      actionVerb: GET
+      description: Explains a unit on this request. Which rule applied, which evidence is missing, and its source. Optional serial; otherwise the units on this request.
       inputs:
-        note:
-          title: Note
+        serial:
+          title: Serial
           type: string
           required: false
-          description: Optional extra text to include in the note
+          description: Serial number of one unit. Leave empty to use the units on this request.
+    - key: bs-draft-evidence-request
+      name: Draft the evidence request
+      function: act-draft-evidence
+      actionVerb: CREATE
+      description: Drafts the customer evidence request as an internal comment. The assignee checks it, then sends it. Optional serial.
+      inputs:
+        serial:
+          title: Serial
+          type: string
+          required: false
+          description: Serial number of one unit. Leave empty to use the unit on this request.
+    - key: bs-safety-brief
+      name: Update the safety-review brief
+      function: act-safety-brief
+      actionVerb: CREATE
+      description: Writes or updates the safety-review brief on the safety issue for the open investigation that includes this request.
   jira:issuePanel:
     - key: bs-panel
       title: BatchShield
@@ -51,13 +75,24 @@ modules:
         - avi:jira:updated:issue
       filter:
         ignoreSelf: true
+  scheduledTrigger:
+    - key: bs-hourly
+      function: on-schedule
+      interval: hour
   function:
     - key: on-issue-event
       handler: triggers.onIssueEvent
+    - key: on-schedule
+      handler: triggers.onSchedule
+      timeoutSeconds: 120
     - key: resolver
       handler: index.handler
-    - key: act-spike-note
-      handler: agent.spikeNote
+    - key: act-explain-unit
+      handler: agent.explainUnit
+    - key: act-draft-evidence
+      handler: agent.draftEvidence
+    - key: act-safety-brief
+      handler: agent.safetyBrief
 app:
   runtime:
     name: nodejs26.x

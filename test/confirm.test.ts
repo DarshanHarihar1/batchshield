@@ -54,6 +54,8 @@ function deps() {
     putApproval: async () => {},
     listLedger: async () => [],
     putLedger: async () => {},
+    putOutcome: async () => {},
+    listOutcomes: async () => [],
     acquireLock: async () => 'ACQUIRED',
     releaseLock: async () => {},
     createIssue: async () => {
@@ -61,6 +63,9 @@ function deps() {
     },
     findIssuesByMarker: async () => ({ complete: true, found: [] }),
     postInternalComment: async () => {
+      throw new Error('unexpected comment');
+    },
+    postComment: async () => {
       throw new Error('unexpected comment');
     },
     findCommentsByMarker: async () => ({ complete: true, found: [] }),

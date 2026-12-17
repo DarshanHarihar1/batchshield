@@ -141,6 +141,15 @@ function actionIdIn(body: string): string {
   return match && match[1] ? match[1] : '';
 }
 
+/** Plain comment for investigation-project issues. No service-desk internal flag. */
+export async function postComment(issueId: string, body: string): Promise<{ id: string }> {
+  const got = await call('user', 'POST', route`/rest/api/2/issue/${issueId}/comment`, { body });
+  if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
+  const id = isRecord(got.body) ? idOf(got.body.id) : '';
+  if (!id) throw new Error('Jira comment create returned no id');
+  return { id };
+}
+
 export async function postInternalComment(issueId: string, body: string): Promise<{ id: string }> {
   // Platform API + sd.public.comment works for every JSM issue, including ones with no request type
   // (the servicedeskapi request endpoint 404s on those). The marker property rides along in the same call.

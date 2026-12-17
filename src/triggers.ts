@@ -73,3 +73,12 @@ export async function onIssueEvent(event: IssueEvent | undefined): Promise<void>
     console.log(JSON.stringify({ bs: 'intake', key, error: errorText(error) }));
   }
 }
+
+export async function onSchedule(): Promise<void> {
+  const started = Date.now();
+  try {
+    await recompute(buildDeps(), { nowMs: started, runAutomatic: true, deadlineMs: started + 100_000 });
+  } catch (error) {
+    console.log(JSON.stringify({ bs: 'schedule', error: errorText(error) }));
+  }
+}

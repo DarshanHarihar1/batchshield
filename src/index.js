@@ -12,6 +12,7 @@ import {
 import { approve, continueExecution } from './application/approve';
 import { detectConfig, missingBsFields } from './application/config';
 import { confirmEvidence } from './application/confirm';
+import { recordOutcome } from './application/outcome';
 import { buildDemoSeed } from './application/demo-seed';
 import { ingestTicket } from './application/ingest-ticket';
 import { recompute } from './application/recompute';
@@ -55,6 +56,18 @@ resolver.define('bsConfirm', async ({ payload, context }) => {
   const input = { issueId, key: body.key, value: body.value, source: body.source };
   if (typeof body.sourceRef === 'string') input.sourceRef = body.sourceRef;
   return confirmEvidence(input, accountIdFrom(context), deps);
+});
+
+resolver.define('bsRecordOutcome', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const result = await recordOutcome(
+    { serial: body.serial, outcome: body.outcome },
+    issueIdFrom(context),
+    accountIdFrom(context),
+    buildDeps(),
+  );
+  console.log(JSON.stringify({ bs: 'outcome', ...result }));
+  return result;
 });
 
 resolver.define('bsApprove', async ({ payload, context }) => {

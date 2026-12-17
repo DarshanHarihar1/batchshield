@@ -10,6 +10,8 @@ import {
   type Investigation,
   type LedgerEntry,
   type Lot,
+  type OutcomeRecord,
+  type PlanInput,
   type PlanResult,
   type PlannedAction,
   type Policy,
@@ -108,10 +110,41 @@ export async function loadWorld(deps: Pick<
   };
 }
 
+/** Other current lots of the same product. Printed on the brief and passed into the plan. */
+export function siblingLots(world: World, lot: Lot): NonNullable<PlanInput['siblings']> {
+  const siblings: NonNullable<PlanInput['siblings']>[number][] = [];
+  for (const signal of world.signals) {
+    if (signal.lotId === lot.lotId) continue;
+    const other = world.lots.find((candidate) => candidate.lotId === signal.lotId);
+    if (other?.product !== lot.product) continue;
+    siblings.push({
+      lotId: signal.lotId,
+      n: signal.n,
+      shippedUnits: signal.shippedUnits,
+      multiplier: signal.multiplier,
+      status: signal.status,
+    });
+  }
+  return siblings;
+}
+
+/** True when the caller can see every issue on units whose lot resolved to `lotId`. */
+export async function seesEveryUnitIssue(
+  deps: Pick<AppDeps, 'visibleIssueIds'>,
+  world: World,
+  lotId: string,
+): Promise<boolean> {
+  const ids = issueIdsInLot(world, lotId, false);
+  if (ids.length === 0) return true;
+  const visible = await deps.visibleIssueIds(ids);
+  return ids.every((id) => visible.has(id));
+}
+
 export function planPair(
   world: World,
   investigation: Investigation,
   ledger: readonly LedgerEntry[],
+  outcomes: readonly OutcomeRecord[] = [],
 ): { plan: PlanResult; automatic: PlannedAction[]; remedy: PlannedAction[]; lot: Lot; policy?: Policy } | undefined {
   const lot = world.lots.find((item) => item.lotId === investigation.lotId);
   if (!lot) return undefined;
@@ -125,6 +158,8 @@ export function planPair(
     units: world.units,
     decisions: world.decisions,
     ledger,
+    outcomes,
+    siblings: siblingLots(world, lot),
   };
   const plan = planInvestigation(input);
   const exec = planInvestigation({ ...input, ledger: replayLedger(ledger) });
@@ -186,7 +221,7 @@ export async function recompute(
       if (got === 'BUSY') {
         const current = await deps.getInvestigation(storedInv.investigationId) ?? storedInv;
         const ledger = await deps.listLedger(current.investigationId);
-        const paired = planPair(world, current, ledger);
+        const paired = await planWithOutcomes(deps, world, current, ledger);
         if (!paired) continue;
         const proposal = current.latestProposalId ? await deps.getProposal(current.latestProposalId) : undefined;
         const approval = proposal ? await deps.getApproval(proposal.proposalId) : undefined;
@@ -203,7 +238,7 @@ export async function recompute(
 
       let investigation = await deps.getInvestigation(storedInv.investigationId) ?? storedInv;
       let ledger = await deps.listLedger(investigation.investigationId);
-      let paired = planPair(world, investigation, ledger);
+      let paired = await planWithOutcomes(deps, world, investigation, ledger);
       if (!paired) continue;
 
       if (opts.runAutomatic && paired.automatic.length > 0) {
@@ -226,7 +261,7 @@ export async function recompute(
           });
         }
         ledger = await deps.listLedger(investigation.investigationId);
-        paired = planPair(world, investigation, ledger);
+        paired = await planWithOutcomes(deps, world, investigation, ledger);
         if (!paired) continue;
       }
 
@@ -277,6 +312,16 @@ export async function recompute(
     stopped: stopped.length > 0 ? stopped : null,
   }));
   return snapshot;
+}
+
+async function planWithOutcomes(
+  deps: AppDeps,
+  world: World,
+  investigation: Investigation,
+  ledger: readonly LedgerEntry[],
+) {
+  const outcomes = await deps.listOutcomes(investigation.investigationId);
+  return planPair(world, investigation, ledger, outcomes);
 }
 
 /** Issue ids of units whose lot resolved to `lotId`. Unresolved tickets are optional (panel scope). */

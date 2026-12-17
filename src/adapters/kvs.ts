@@ -4,6 +4,7 @@ import type {
   EvidenceItem,
   Investigation,
   Lot,
+  OutcomeRecord,
   Policy,
   Proposal,
 } from '../core/index';
@@ -135,4 +136,16 @@ export async function getApproval(proposalId: string): Promise<Approval | undefi
 
 export async function putApproval(approval: Approval): Promise<void> {
   await kvs.set(storageKey(`approval:${approval.proposalId}`), approval);
+}
+
+export async function putOutcome(record: OutcomeRecord): Promise<void> {
+  const key = storageKey(`outcome:${record.investigationId}:${record.unitId}:${record.recordedAt}`);
+  await kvs.set(key, record);
+}
+
+export async function listOutcomes(investigationId: string): Promise<OutcomeRecord[]> {
+  const rows = await listPrefix<OutcomeRecord>(`outcome:${investigationId}:`);
+  return rows
+    .map((row) => row.value)
+    .filter((value): value is OutcomeRecord => !!value && value.investigationId === investigationId);
 }

@@ -1,5 +1,5 @@
 import { chat, type Usage } from '@forge/llm';
-import type { UntrustedExtraction } from '../core/index';
+import { EVIDENCE_LABEL, type ChaseFacts, type UntrustedExtraction } from '../core/index';
 
 // 5.5 models reject temperature and top_p. Leave both off every chat() call.
 const SERIAL_RE = /^[A-Z0-9-]{4,40}$/;
@@ -166,6 +166,35 @@ function factsOnly(facts: unknown): unknown {
     copy[key] = value;
   }
   return copy;
+}
+
+export async function evidenceRequestWording(facts: ChaseFacts): Promise<BriefResult> {
+  const started = Date.now();
+  const ask = facts.ask.map((key) => EVIDENCE_LABEL[key]);
+  try {
+    const response = await chat({
+      model: 'claude-haiku-5-5',
+      max_completion_tokens: 400,
+      messages: [
+        {
+          role: 'system',
+          content: 'Write a polite customer reply. Only ask for the listed items. Never mention money, policies, other customers, lots or defects. Maximum 120 words.',
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({ product: facts.product, serial: facts.serial || null, ask }),
+        },
+      ],
+    });
+    return {
+      ok: true,
+      text: messageText(response),
+      ms: Date.now() - started,
+      usage: usageOf(response),
+    };
+  } catch (err) {
+    return { ok: false, error: llmError(err), ms: Date.now() - started };
+  }
 }
 
 export async function briefWording(facts: unknown): Promise<BriefResult> {

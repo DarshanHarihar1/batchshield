@@ -4,6 +4,7 @@ import type {
   Investigation,
   LedgerEntry,
   Lot,
+  OutcomeRecord,
   PlannedAction,
   Policy,
   Proposal,
@@ -44,11 +45,15 @@ export type AppDeps = {
   putApproval(approval: Approval): Promise<void>;
   listLedger(investigationId: string): Promise<LedgerEntry[]>;
   putLedger(entry: LedgerEntry): Promise<void>;
+  putOutcome(record: OutcomeRecord): Promise<void>;
+  listOutcomes(investigationId: string): Promise<OutcomeRecord[]>;
   acquireLock(investigationId: string, owner: string, nowMs: number, ttlSec?: number): Promise<'ACQUIRED' | 'BUSY'>;
   releaseLock(investigationId: string, owner: string): Promise<void>;
   createIssue(as: AsWho, draft: IssueDraft): Promise<{ id: string; key: string }>;
   findIssuesByMarker(as: AsWho, projectKey: string, actionId: string): Promise<MarkerSearch>;
   postInternalComment(issueId: string, body: string): Promise<{ id: string }>;
+  /** Plain comment on a Jira Software issue (the investigation project). RMA notes use postInternalComment. */
+  postComment(issueId: string, body: string): Promise<{ id: string }>;
   findCommentsByMarker(as: AsWho, issueId: string, actionId: string): Promise<MarkerSearch>;
   linkIssues(inwardId: string, outwardId: string): Promise<{ id: string }>;
   findLink(as: AsWho, issueId: string, otherIssueId: string): Promise<MarkerSearch>;

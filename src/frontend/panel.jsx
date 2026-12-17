@@ -18,7 +18,7 @@ import ForgeReconciler, {
   Text,
   Textfield,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import { invoke, rovo } from '@forge/bridge';
 
 const KEY_OPTIONS = [
   { label: 'Serial', value: 'SERIAL' },
@@ -49,6 +49,11 @@ const REASON_TEXT = {
   BUSY: 'BatchShield is applying another change. Try again in a minute.',
   NO_PROPOSAL: 'There is no plan to approve.',
   NO_APPROVAL: 'Nothing has been approved yet.',
+  NOT_VISIBLE: "You can't see every ticket in this lot.",
+  NO_GUIDANCE: 'This unit has no routing guidance to record against.',
+  NOT_ACTIVE: 'This unit is under review, so the outcome cannot be recorded.',
+  BAD_OUTCOME: 'Choose repaired with kit, replacement required, or unresolved.',
+  NO_INVESTIGATION: 'There is no open investigation for this request.',
 };
 
 function reasonText(reason) {
@@ -73,10 +78,27 @@ function optionOf(options, value) {
 function money(cents) {
   const amount = Number(cents);
   if (!Number.isFinite(amount)) return '$0';
-  const dollars = amount / 100;
+  const sign = amount < 0 ? '-' : '';
+  const dollars = Math.abs(amount) / 100;
   const whole = Math.round(dollars);
-  if (Math.abs(dollars - whole) < 0.001) return `$${whole.toLocaleString('en-US')}`;
-  return `$${dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const text = Math.abs(dollars - whole) < 0.001
+    ? whole.toLocaleString('en-US')
+    : dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${sign}$${text}`;
+}
+
+function outcomeText(kind) {
+  if (kind === 'REPAIRED_WITH_KIT') return 'repaired with kit';
+  if (kind === 'REPLACEMENT_REQUIRED') return 'replacement required';
+  if (kind === 'UNRESOLVED') return 'unresolved';
+  return '';
+}
+
+function guidanceText(value) {
+  if (value === 'ACTIVE') return 'Active';
+  if (value === 'UNDER_REVIEW') return 'Under review';
+  if (value === 'WITHDRAWN') return 'Withdrawn';
+  return '—';
 }
 
 function times(value) {
@@ -126,7 +148,7 @@ function statusLine(view) {
     : view.proposal && view.proposal.status === 'PENDING'
       ? 'Awaiting approval'
       : 'No routing actions ready';
-  return `${status} · ${notes} routing notes · Proposed estimate ${money(view.money.proposedCents)} · Applied ${money(view.money.appliedCents)} · Under review ${money(view.money.underReviewCents)}`;
+  return `${status} · ${notes} routing notes · Proposed estimate ${money(view.money.proposedCents)} · Applied estimate ${money(view.money.appliedCents)} · Under review estimate ${money(view.money.underReviewCents)} · Confirmed estimate ${money(view.money.confirmedCents)}`;
 }
 
 function assumption(pricing) {
@@ -149,6 +171,7 @@ const App = () => {
   const [source, setSource] = useState('AGENT_CONFIRMED');
   const [sourceRef, setSourceRef] = useState('');
   const [formError, setFormError] = useState('');
+  const [rovoOn, setRovoOn] = useState(false);
   const saving = useRef(false);
 
   const refresh = async () => {
@@ -166,6 +189,20 @@ const App = () => {
 
   useEffect(() => {
     refresh();
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    rovo.isEnabled()
+      .then((enabled) => {
+        if (live) setRovoOn(enabled === true);
+      })
+      .catch(() => {
+        if (live) setRovoOn(false);
+      });
+    return () => {
+      live = false;
+    };
   }, []);
 
   const openConfirm = (unit) => {
@@ -217,6 +254,38 @@ const App = () => {
     }
   };
 
+  const onOutcome = async (unit, outcome) => {
+    if (saving.current) return;
+    saving.current = true;
+    setError('');
+    try {
+      const result = await invoke('bsRecordOutcome', { serial: unit.serial, outcome });
+      await refresh();
+      if (result && result.ok === false) {
+        setErrorTitle("Couldn't record the outcome.");
+        setError(reasonText(result.reason));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      saving.current = false;
+    }
+  };
+
+  const askBatchShield = async () => {
+    try {
+      await rovo.open({
+        type: 'forge',
+        agentName: 'BatchShield',
+        agentKey: 'bs-agent',
+        prompt: 'Explain the units on this request',
+      });
+    } catch (err) {
+      setErrorTitle("Couldn't open BatchShield.");
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const onContinue = async () => {
     if (!view || !view.investigationId) return;
     setError('');
@@ -244,6 +313,7 @@ const App = () => {
         <Text>BatchShield</Text>
       )}
       <Button isDisabled={loading} onClick={refresh}>Refresh</Button>
+      {rovoOn ? <Button onClick={askBatchShield}>Ask BatchShield</Button> : null}
       {loading && !view ? <Text>Checking lot signal…</Text> : null}
       {error ? (
         <SectionMessage appearance="error" title={errorTitle}>
@@ -290,14 +360,29 @@ const App = () => {
 
           <Heading as="h3">Units</Heading>
           <Text>{unitSummary(view.counts)}</Text>
-          <UnitTable units={units} onConfirm={openConfirm} />
+          <UnitTable units={units} onConfirm={openConfirm} onOutcome={onOutcome} />
           {view.unresolvedCount > 0 ? (
             <Text>{`${view.unresolvedCount} ${view.unresolvedCount === 1 ? 'request needs' : 'requests need'} identification: ${(view.unresolvedKeys || []).join(', ')}. Not counted until the serial on the request is corrected.`}</Text>
           ) : null}
 
           <Heading as="h3">Repair-routing plan</Heading>
+          {view.changes ? (
+            <Stack space="space.050">
+              <Heading as="h3">Changed since the last plan</Heading>
+              {view.changes.added.map((line, index) => (
+                <Text key={`added-${index}`}>{`Added: ${line}`}</Text>
+              ))}
+              {view.changes.removed.map((line, index) => (
+                <Text key={`removed-${index}`}>{`Removed: ${line}`}</Text>
+              ))}
+              <Text>{`Estimate change ${money(view.changes.estimateDeltaCents)} (estimate)`}</Text>
+            </Stack>
+          ) : null}
           {view.busy ? <Text>This investigation is busy. Refresh in a moment.</Text> : null}
           <Text>{statusLine(view)}</Text>
+          {view.reconcile > 0 ? (
+            <Text>{`${view.reconcile} ${view.reconcile === 1 ? 'action needs' : 'actions need'} a check. Continue looks in Jira before writing anything.`}</Text>
+          ) : null}
           <Text>{assumption(view.pricing)}</Text>
           {view.underReview.map((unit) => (
             <SectionMessage key={unit.unitId} appearance="warning" title={`Guidance under review — ${unit.serial}`}>
@@ -376,22 +461,21 @@ const App = () => {
   );
 };
 
-function UnitTable({ units, onConfirm }) {
+function UnitTable({ units, onConfirm, onOutcome }) {
+  const head = [
+    { key: 'serial', content: 'Serial' },
+    { key: 'state', content: 'State' },
+    { key: 'why', content: 'Why' },
+    { key: 'guidance', content: 'Guidance' },
+    { key: 'confirm', content: 'Confirm / correct' },
+  ];
+  if (onOutcome) head.push({ key: 'outcome', content: 'Outcome' });
   return (
     <DynamicTable
       label="Units"
-      head={{
-        cells: [
-          { key: 'serial', content: 'Serial' },
-          { key: 'state', content: 'State' },
-          { key: 'why', content: 'Why' },
-          { key: 'guidance', content: 'Guidance' },
-          { key: 'confirm', content: 'Confirm / correct' },
-        ],
-      }}
-      rows={units.map((unit) => ({
-        key: unit.serial,
-        cells: [
+      head={{ cells: head }}
+      rows={units.map((unit) => {
+        const cells = [
           {
             key: 'serial',
             content: (
@@ -405,14 +489,29 @@ function UnitTable({ units, onConfirm }) {
           },
           { key: 'state', content: <Lozenge appearance={appearance(unit.state)}>{unit.state}</Lozenge> },
           { key: 'why', content: why(unit) },
-          { key: 'guidance', content: unit.guidance || '—' },
+          { key: 'guidance', content: guidanceText(unit.guidance) },
           {
             key: 'confirm',
             content: onConfirm ? <Button onClick={() => onConfirm(unit)}>Confirm / correct</Button> : '—',
           },
-        ],
-      }))}
+        ];
+        if (onOutcome) cells.push({ key: 'outcome', content: <OutcomeCell unit={unit} onOutcome={onOutcome} /> });
+        return { key: unit.serial, cells };
+      })}
     />
+  );
+}
+
+function OutcomeCell({ unit, onOutcome }) {
+  const label = unit.outcome ? `Outcome: ${outcomeText(unit.outcome)}` : '';
+  if (!unit.canRecordOutcome) return label ? <Text>{label}</Text> : <Text>—</Text>;
+  return (
+    <Stack space="space.050">
+      {label ? <Text>{label}</Text> : null}
+      <Button onClick={() => onOutcome(unit, 'REPAIRED_WITH_KIT')}>Repaired with kit</Button>
+      <Button onClick={() => onOutcome(unit, 'REPLACEMENT_REQUIRED')}>Replacement required</Button>
+      <Button onClick={() => onOutcome(unit, 'UNRESOLVED')}>Unresolved</Button>
+    </Stack>
   );
 }
 

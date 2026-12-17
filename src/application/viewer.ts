@@ -1,12 +1,15 @@
 import {
   buildUnits,
   decideUnit,
+  diffProposals,
   ticketEvidence,
+  type ActionLine,
   type EvidenceItem,
   type EvidenceKey,
   type EvidenceValue,
   type GuidanceView,
   type Lot,
+  type OutcomeKind,
   type PlanResult,
   type PlannedAction,
   type Policy,
@@ -22,6 +25,7 @@ import {
   loadWorld,
   planPair,
   recompute,
+  siblingLots,
   type InvestigationView,
   type World,
 } from './recompute';
@@ -50,6 +54,9 @@ export type PanelUnit = {
   missingKeys: EvidenceKey[];
   exclusionLabel?: string;
   guidance?: GuidanceView;
+  outcome?: OutcomeKind;
+  /** Guidance is active and the caller can see every unit issue in the lot. */
+  canRecordOutcome: boolean;
   evidence: EvidenceRow[];
 };
 
@@ -123,6 +130,7 @@ export type PanelView =
       canContinue: boolean;
       reconcile: number;
       blocked: number;
+      changes: { added: string[]; removed: string[]; estimateDeltaCents: number } | null;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -264,7 +272,8 @@ async function fullViewOf(
 ): Promise<PanelView> {
   const investigation = view.investigation;
   const ledger = await deps.listLedger(investigation.investigationId);
-  const paired = planPair(world, investigation, ledger);
+  const outcomes = await deps.listOutcomes(investigation.investigationId);
+  const paired = planPair(world, investigation, ledger, outcomes);
   const plan = paired?.plan ?? view.plan;
   const runnable = paired?.remedy ?? plan.remedy;
   const policy: Policy | undefined = paired?.policy ?? world.policies.get(lot.componentFamily);
@@ -299,6 +308,7 @@ async function fullViewOf(
       const decision = decisionById.get(unit.unitId);
       if (!decision) return [];
       const guidance = plan.guidance[unit.unitId];
+      const outcome = plan.outcomes[unit.unitId];
       const row: PanelUnit = {
         serial: unit.serial,
         ticketKeys: unit.ticketKeys,
@@ -306,10 +316,12 @@ async function fullViewOf(
         state: decision.state,
         reasonCodes: decision.reasonCodes,
         missingKeys: decision.missingKeys,
+        canRecordOutcome: guidance === 'ACTIVE',
         evidence: evidenceRows(unit, world.tickets, world.extra),
       };
       if (decision.exclusion) row.exclusionLabel = decision.exclusion.label;
       if (guidance) row.guidance = guidance;
+      if (outcome) row.outcome = outcome;
       return [row];
     });
 
@@ -323,16 +335,24 @@ async function fullViewOf(
     body: action.body,
   }));
 
-  const siblings = world.signals
-    .filter((item) => item.lotId !== lot.lotId)
-    .filter((item) => world.lots.find((other) => other.lotId === item.lotId)?.product === lot.product)
-    .map((item) => ({
-      lotId: item.lotId,
-      n: item.n,
-      shipped: item.shippedUnits,
-      multiplier: item.multiplier,
-      status: item.status,
-    }));
+  const siblings = siblingLots(world, lot).map((item) => ({
+    lotId: item.lotId,
+    n: item.n,
+    shipped: item.shippedUnits,
+    multiplier: item.multiplier,
+    status: item.status,
+  }));
+
+  let changes: { added: string[]; removed: string[]; estimateDeltaCents: number } | null = null;
+  if (proposal?.supersedes && status === 'PENDING') {
+    const previous = await deps.getProposal(proposal.supersedes);
+    const diff = diffProposals(previous, proposal);
+    changes = {
+      added: diff.added.map((line) => changeLine(world, line)),
+      removed: diff.removed.map((line) => changeLine(world, line)),
+      estimateDeltaCents: diff.estimateDeltaCents,
+    };
+  }
 
   const [investigationKey, safetyReviewKey] = await Promise.all([
     visibleKey(deps, investigation.investigationIssueId, investigation.investigationIssueKey),
@@ -385,5 +405,17 @@ async function fullViewOf(
     canContinue,
     reconcile: plan.reconcile.length,
     blocked: plan.blocked.length,
+    changes,
   };
+}
+
+function changeLine(world: World, line: ActionLine): string {
+  const serial = line.serial ?? 'the unit';
+  if (line.kind === 'ROUTE_UNIT') {
+    const key = ticketKey(world, line.targetIssueId);
+    return key ? `Route ${serial} (${key})` : `Route ${serial}`;
+  }
+  if (line.kind === 'WITHDRAW_GUIDANCE') return `Withdraw guidance for ${serial}`;
+  if (line.kind === 'CREATE_REVIEW_TASK') return `Review task for ${serial}`;
+  return `Update for ${serial}`;
 }

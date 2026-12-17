@@ -9,7 +9,7 @@ import {
 } from '../core/index';
 import type { AppDeps } from './deps';
 import { executeActions } from './execute';
-import { issueIdsInLot, loadWorld, planPair, recompute, type World } from './recompute';
+import { loadWorld, planPair, recompute, seesEveryUnitIssue, type World } from './recompute';
 
 // Resolver invocations are capped at 25 s. Deadlines are absolute from the call start; the executor
 // stops 5 s before them, and Continue resumes whatever is left.
@@ -36,16 +36,10 @@ async function loadLocked(deps: AppDeps, investigationId: string, nowMs: number)
   const investigation = await deps.getInvestigation(investigationId);
   if (!investigation) return undefined;
   const ledger = await deps.listLedger(investigation.investigationId);
-  const paired = planPair(world, investigation, ledger);
+  const outcomes = await deps.listOutcomes(investigation.investigationId);
+  const paired = planPair(world, investigation, ledger, outcomes);
   if (!paired) return undefined;
   return { world, investigation, paired };
-}
-
-async function seesEveryUnitIssue(deps: AppDeps, world: World, lotId: string): Promise<boolean> {
-  const ids = issueIdsInLot(world, lotId, false);
-  if (ids.length === 0) return true;
-  const visible = await deps.visibleIssueIds(ids);
-  return ids.every((id) => visible.has(id));
 }
 
 function remedyMatches(proposal: Proposal, actions: readonly PlannedAction[]): boolean {
