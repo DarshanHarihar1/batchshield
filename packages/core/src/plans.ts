@@ -1,6 +1,7 @@
 import { buildBriefFacts, templateBrief } from './brief';
 import { hashId } from './identity';
 import type {
+  ActionKind,
   Approval,
   ApprovalCheck,
   GuidanceRecord,
@@ -10,7 +11,10 @@ import type {
   ISODateTime,
   LedgerEntry,
   Lot,
+  MoneyCents,
   MoneySummary,
+  OutcomeKind,
+  OutcomeRecord,
   PlanInput,
   PlanResult,
   PlannedAction,
@@ -174,7 +178,7 @@ export function openInvestigation(installationId: string, lot: Lot, signal: Sign
 }
 
 export function planInvestigation(input: PlanInput): PlanResult {
-  const { investigation, lot, policy, signal, units, decisions, ledger } = input;
+  const { investigation, lot, policy, signal, units, decisions, ledger, outcomes: recorded, siblings } = input;
   const inv = investigation.investigationId;
   const decisionById = indexBy(decisions, decision => decision.unitId);
   const unitById = indexBy(units, unit => unit.unitId);
@@ -229,7 +233,7 @@ export function planInvestigation(input: PlanInput): PlanResult {
       kind: 'CREATE_SAFETY_REVIEW',
       investigationId: inv,
       summary: `Product safety review — lot ${lot.lotId} · ${lot.product}`,
-      body: templateBrief(safetyId, buildBriefFacts(lot, signal, units, decisions, policy)),
+      body: templateBrief(safetyId, buildBriefFacts(lot, signal, units, decisions, policy, siblings ?? [])),
       visibility: 'RESTRICTED_PROJECT',
       executionAs: 'APP',
       approvalRequired: false,
@@ -374,6 +378,7 @@ export function planInvestigation(input: PlanInput): PlanResult {
 
   const proposed = remedy.filter(action => action.kind === 'ROUTE_UNIT');
   const records = Object.values(investigation.guidance);
+  const outcomeByUnit = latestOutcomes(investigation, guidanceView, recorded);
   const money: MoneySummary = {
     perUnitCents,
     proposedCents: proposed.reduce((sum, action) => sum + (action.estimateCents ?? 0), 0),
@@ -383,10 +388,25 @@ export function planInvestigation(input: PlanInput): PlanResult {
     withdrawnCents:
       sumCents(records.filter(record => guidanceView[record.unitId] === 'WITHDRAWN')) +
       sumCents(investigation.guidanceHistory),
-    confirmedCents: 0,
+    confirmedCents: sumCents(
+      records.filter(
+        record => guidanceView[record.unitId] === 'ACTIVE' && outcomeByUnit[record.unitId] === 'REPAIRED_WITH_KIT',
+      ),
+    ),
   };
 
-  return { automatic, remedy, reconcile, blocked, guidance: guidanceView, underReview, evidenceDigest, actionsDigest, money };
+  return {
+    automatic,
+    remedy,
+    reconcile,
+    blocked,
+    guidance: guidanceView,
+    underReview,
+    evidenceDigest,
+    actionsDigest,
+    outcomes: outcomeByUnit,
+    money,
+  };
 }
 
 export function applyResult(
@@ -491,6 +511,62 @@ export function checkApproval(input: {
   return { ok: true };
 }
 
+const OUTCOME_KINDS: readonly string[] = ['REPAIRED_WITH_KIT', 'REPLACEMENT_REQUIRED', 'UNRESOLVED'];
+
+export function checkOutcome(input: {
+  investigation: Investigation;
+  plan: PlanResult;
+  unitId: Id;
+  outcome: unknown;
+}): { ok: true; routeActionId: Id; serial: string } | { ok: false; reason: 'BAD_OUTCOME' | 'NO_GUIDANCE' | 'NOT_ACTIVE' } {
+  if (typeof input.outcome !== 'string' || !OUTCOME_KINDS.includes(input.outcome)) return { ok: false, reason: 'BAD_OUTCOME' };
+  const record = input.investigation.guidance[input.unitId];
+  if (!record) return { ok: false, reason: 'NO_GUIDANCE' };
+  if (input.plan.guidance[input.unitId] !== 'ACTIVE') return { ok: false, reason: 'NOT_ACTIVE' };
+  return { ok: true, routeActionId: record.routeActionId, serial: record.serial };
+}
+
+export interface ActionLine {
+  actionId: Id;
+  kind: ActionKind;
+  serial?: string;
+  targetIssueId?: Id;
+}
+
+export function diffProposals(
+  prev: Proposal | undefined,
+  next: Proposal,
+): { added: ActionLine[]; removed: ActionLine[]; estimateDeltaCents: MoneyCents } {
+  const previous = new Map<Id, PlannedAction>();
+  for (const action of prev?.actions ?? []) previous.set(action.actionId, action);
+  const upcoming = new Map<Id, PlannedAction>();
+  for (const action of next.actions) upcoming.set(action.actionId, action);
+
+  const added: ActionLine[] = [];
+  const removed: ActionLine[] = [];
+  for (const action of upcoming.values()) {
+    const before = previous.get(action.actionId);
+    if (!before) {
+      added.push(toActionLine(action));
+      continue;
+    }
+    if (before.actionDigest !== action.actionDigest) {
+      removed.push(toActionLine(before));
+      added.push(toActionLine(action));
+    }
+  }
+  for (const action of previous.values()) {
+    if (!upcoming.has(action.actionId)) removed.push(toActionLine(action));
+  }
+  added.sort(compareActionLines);
+  removed.sort(compareActionLines);
+  return {
+    added,
+    removed,
+    estimateDeltaCents: next.estimate.proposedCents - (prev?.estimate.proposedCents ?? 0),
+  };
+}
+
 export function makeApproval(proposal: Proposal, accountId: Id, now: ISODateTime): Approval {
   return {
     approvalId: hashId('approval', proposal.proposalId, accountId),
@@ -579,6 +655,49 @@ function latestLedger(entries: readonly LedgerEntry[]): Map<string, LedgerEntry>
 
 function sumCents(records: readonly GuidanceRecord[]): number {
   return records.reduce((sum, record) => sum + record.estimateCents, 0);
+}
+
+function latestOutcomes(
+  investigation: Investigation,
+  guidanceView: Record<Id, GuidanceView>,
+  outcomes: readonly OutcomeRecord[] | undefined,
+): Record<Id, OutcomeKind> {
+  const found: Record<Id, OutcomeKind> = {};
+  if (!outcomes || outcomes.length === 0) return found;
+  for (const unitId of sortedKeys(investigation.guidance)) {
+    const record = investigation.guidance[unitId];
+    if (!record || guidanceView[unitId] !== 'ACTIVE') continue;
+    let best = -1;
+    let bestAt = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < outcomes.length; index += 1) {
+      const item = outcomes[index];
+      if (!item || item.routeActionId !== record.routeActionId) continue;
+      const parsed = Date.parse(item.recordedAt);
+      const at = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+      if (best < 0 || at > bestAt || (at === bestAt && index > best)) {
+        best = index;
+        bestAt = at;
+      }
+    }
+    const chosen = best >= 0 ? outcomes[best] : undefined;
+    if (chosen) found[unitId] = chosen.outcome;
+  }
+  return found;
+}
+
+function toActionLine(action: PlannedAction): ActionLine {
+  const line: ActionLine = { actionId: action.actionId, kind: action.kind };
+  if (action.serial !== undefined) line.serial = action.serial;
+  if (action.targetIssueId !== undefined) line.targetIssueId = action.targetIssueId;
+  return line;
+}
+
+function compareActionLines(a: ActionLine, b: ActionLine): number {
+  const kind = compareText(a.kind, b.kind);
+  if (kind !== 0) return kind;
+  const serial = compareText(a.serial ?? '', b.serial ?? '');
+  if (serial !== 0) return serial;
+  return compareText(a.actionId, b.actionId);
 }
 
 function indexBy<T>(items: readonly T[], id: (item: T) => string): Map<string, T> {

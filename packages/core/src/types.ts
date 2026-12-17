@@ -379,8 +379,20 @@ export interface MoneySummary {
   underReviewCents: MoneyCents;
   /** WITHDRAWN guidance (history). */
   withdrawnCents: MoneyCents;
-  /** Units recorded repaired with the kit (day 9 outcome recording; 0 until then). */
+  /** ACTIVE guidance whose recorded outcome is repaired with the kit. */
   confirmedCents: MoneyCents;
+}
+
+export type OutcomeKind = 'REPAIRED_WITH_KIT' | 'REPLACEMENT_REQUIRED' | 'UNRESOLVED';
+
+export interface OutcomeRecord {
+  investigationId: Id;
+  unitId: Id;
+  serial: string;
+  routeActionId: Id;
+  outcome: OutcomeKind;
+  recordedBy: Id;
+  recordedAt: ISODateTime;
 }
 
 export interface PlanInput {
@@ -395,6 +407,16 @@ export interface PlanInput {
   decisions: readonly UnitDecision[];
   /** Ledger entries of this investigation. */
   ledger: readonly LedgerEntry[];
+  /** Repair outcomes. Omitted means none, which leaves confirmed money at 0. */
+  outcomes?: readonly OutcomeRecord[];
+  /** Other lots printed on the safety-review brief. */
+  siblings?: readonly {
+    lotId: string;
+    n: number;
+    shippedUnits: number;
+    multiplier: number | null;
+    status: string;
+  }[];
 }
 
 export interface PlanResult {
@@ -409,6 +431,8 @@ export interface PlanResult {
   /** Guidance view per unitId that has a GuidanceRecord. */
   guidance: Record<Id, GuidanceView>;
   underReview: { unitId: Id; serial: string; reasonCodes: ReasonCode[] }[];
+  /** Latest outcome for each ACTIVE guidance record, keyed by unitId. Older cycles are absent. */
+  outcomes: Record<Id, OutcomeKind>;
   /** hashId over the in-lot units' decision inputs and the policy identity. */
   evidenceDigest: string;
   /** hashId over remedy actions' (actionId, actionDigest) in order. */

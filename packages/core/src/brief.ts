@@ -1,4 +1,5 @@
-import type { Lot, Policy, SignalCalculation, Unit, UnitDecision, UnitState } from './types';
+import { EVIDENCE_LABEL } from './explain';
+import type { EvidenceKey, Lot, Policy, SignalCalculation, Unit, UnitDecision, UnitState } from './types';
 
 export interface BriefFacts {
   lotId: string;
@@ -13,16 +14,34 @@ export interface BriefFacts {
   windowDays: number;
   firstReportAt?: string;
   thresholdCrossedAt?: string;
+  /** Whole days from the first report to the threshold, floored. Null if either instant is missing. */
+  daysToDetection: number | null;
+  shipStart: string;
+  shipEnd?: string;
+  /** `serialFrom–serialTo`, otherwise `serialPrefix*`. Absent when the lot has neither. */
+  serialRange?: string;
   checkedAt: string;
   /** Count of issue ids on counted units, duplicates included. */
   requests: number;
   /** Every counted unit, sorted by serial. Excluded units stay in scope. */
   unitsInScope: { serial: string; state: UnitState }[];
+  /** Same units as unitsInScope, with evidence gaps and ticket keys. */
+  units: { serial: string; state: UnitState; missing: EvidenceKey[]; ticketKeys: string[] }[];
+  siblings: { lotId: string; n: number; shippedUnits: number; multiplier: number | null; status: string }[];
   stateCounts: Record<UnitState, number>;
   policy?: { title: string; revision: string; safetyRelevant: boolean; kitSku: string };
 }
 
+const DAY_MS = 86_400_000;
+
 const UNIT_STATES: readonly UnitState[] = ['ELIGIBLE', 'EXCLUDED', 'NOT_COVERED', 'NEEDS_EVIDENCE'];
+
+const STATE_TEXT: Record<UnitState, string> = {
+  ELIGIBLE: 'eligible for field repair',
+  EXCLUDED: 'excluded from kit routing (stays in safety scope)',
+  NOT_COVERED: 'not covered',
+  NEEDS_EVIDENCE: 'needs evidence',
+};
 
 export function buildBriefFacts(
   lot: Lot,
@@ -30,6 +49,7 @@ export function buildBriefFacts(
   units: readonly Unit[],
   decisions: readonly UnitDecision[],
   policy?: Policy,
+  siblings: readonly BriefFacts['siblings'][number][] = [],
 ): BriefFacts {
   const unitById = indexBy(units, unit => unit.unitId);
   const decisionById = indexBy(decisions, decision => decision.unitId);
@@ -38,12 +58,18 @@ export function buildBriefFacts(
     return unit ? [unit] : [];
   });
 
-  const unitsInScope = counted
-    .map(unit => ({
-      serial: unit.serial,
-      state: decisionById.get(unit.unitId)?.state ?? 'NEEDS_EVIDENCE',
-    }))
+  const scoped = counted
+    .map(unit => {
+      const decision = decisionById.get(unit.unitId);
+      return {
+        serial: unit.serial,
+        state: decision?.state ?? 'NEEDS_EVIDENCE',
+        missing: [...(decision?.missingKeys ?? [])],
+        ticketKeys: [...unit.ticketKeys],
+      };
+    })
     .sort((a, b) => (a.serial < b.serial ? -1 : a.serial > b.serial ? 1 : 0));
+  const unitsInScope = scoped.map(unit => ({ serial: unit.serial, state: unit.state }));
 
   const stateCounts = emptyStateCounts();
   for (const unit of unitsInScope) stateCounts[unit.state] += 1;
@@ -62,11 +88,18 @@ export function buildBriefFacts(
     multiplier: signal.multiplier,
     baselineRatePerWindow: lot.baselineRatePerWindow,
     windowDays: lot.windowDays,
+    daysToDetection: daysBetween(signal.firstReportAt, signal.thresholdCrossedAt),
+    shipStart: lot.shipStart,
     checkedAt: signal.checkedAt,
     requests,
     unitsInScope,
+    units: scoped,
+    siblings: siblings.slice().sort((a, b) => (a.lotId < b.lotId ? -1 : a.lotId > b.lotId ? 1 : 0)),
     stateCounts,
   };
+  if (lot.shipEnd !== undefined) facts.shipEnd = lot.shipEnd;
+  const range = serialRangeOf(lot);
+  if (range !== undefined) facts.serialRange = range;
   if (signal.firstReportAt !== undefined) facts.firstReportAt = signal.firstReportAt;
   if (signal.thresholdCrossedAt !== undefined) facts.thresholdCrossedAt = signal.thresholdCrossedAt;
   if (policy) {
@@ -88,17 +121,50 @@ export function templateBrief(actionId: string, facts: BriefFacts): string {
   const policyLine = facts.policy
     ? `Policy: ${facts.policy.title} (revision ${facts.policy.revision}) · remedy kit ${facts.policy.kitSku} · routing notes need approval in BatchShield.`
     : 'No active policy for this component.';
-  return [
+  const detection =
+    facts.daysToDetection === null
+      ? 'Days to detection: n/a.'
+      : `Detected ${facts.daysToDetection} days after the first report.`;
+  const shipEnd = facts.shipEnd ? ` to ${formatYmd(facts.shipEnd)}` : '';
+  const lines = [
     `BatchShield brief [BS:${actionId}]`,
     'Suspected lot signal — not a confirmed defect.',
     `Lot ${facts.lotId} · ${facts.product} · ${facts.componentFamily}`,
     `${facts.n} units reported ${facts.countRuleKey} · ${facts.shippedUnits} shipped · ${multiplier}× expected (expected ${expected} in ${facts.windowDays} days, baseline ${formatBaseline(facts.baselineRatePerWindow)})`,
     `${facts.requests} requests · first report ${formatYmd(facts.firstReportAt)} · threshold crossed by the report on ${formatYmd(facts.thresholdCrossedAt)}`,
-    `Units in safety scope (${count}): ${scope}`,
-    `All ${count} units remain in safety scope, including excluded units.`,
-    policyLine,
-    `Facts from BatchShield's rules engine, checked ${formatYmdHm(facts.checkedAt)} UTC.`,
-  ].join('\n');
+    detection,
+    `Ship range: ${formatYmd(facts.shipStart)}${shipEnd}`,
+  ];
+  if (facts.serialRange) lines.push(`Serial range: ${facts.serialRange}`);
+  lines.push(`Units in safety scope (${count}): ${scope}`, `All ${count} units remain in safety scope, including excluded units.`);
+  for (const unit of facts.units) {
+    const missing = unit.missing.map(key => EVIDENCE_LABEL[key]).join(', ');
+    lines.push(`${unit.serial} · ${STATE_TEXT[unit.state]} · missing: ${missing || 'none'}`);
+  }
+  for (const sibling of facts.siblings) {
+    const times = sibling.multiplier === null ? 'n/a' : sibling.multiplier.toFixed(1);
+    lines.push(`Lot ${sibling.lotId}: ${sibling.n} of ${sibling.shippedUnits} · ${times}× · ${plainStatus(sibling.status)}`);
+  }
+  lines.push(policyLine, `Facts from BatchShield's rules engine, checked ${formatYmdHm(facts.checkedAt)} UTC.`);
+  return lines.join('\n');
+}
+
+function daysBetween(from: string | undefined, to: string | undefined): number | null {
+  if (!from || !to) return null;
+  const start = Date.parse(from);
+  const end = Date.parse(to);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  return Math.floor((end - start) / DAY_MS);
+}
+
+function serialRangeOf(lot: Lot): string | undefined {
+  if (lot.serialFrom && lot.serialTo) return `${lot.serialFrom}\u2013${lot.serialTo}`;
+  if (lot.serialPrefix) return `${lot.serialPrefix}*`;
+  return undefined;
+}
+
+function plainStatus(status: string): string {
+  return status.replaceAll('_', ' ').toLowerCase();
 }
 
 function emptyStateCounts(): Record<UnitState, number> {

@@ -6,6 +6,7 @@ import {
   buildBriefFacts,
   checkApproval,
   decideUnit,
+  diffProposals,
   hashId,
   makeApproval,
   makeProposal,
@@ -18,6 +19,7 @@ import {
   type PlannedAction,
   type PlanResult,
   type Policy,
+  type Proposal,
   type Unit,
 } from '../src/index';
 import { CONFIRMATIONS, INSTALL, LOTS, RAWS, S, T, policy, run } from './fixture';
@@ -271,5 +273,162 @@ describe('proposals and wording', () => {
         now: T,
       }),
     ).toEqual({ ok: false, reason: 'ALREADY_APPROVED' });
+  });
+});
+
+describe('diffProposals', () => {
+  const route = (actionId: string, serial: string, digest: string): PlannedAction => ({
+    actionId,
+    kind: 'ROUTE_UNIT',
+    investigationId: 'inv',
+    serial,
+    targetIssueId: `issue-${actionId}`,
+    body: 'note',
+    visibility: 'INTERNAL',
+    executionAs: 'USER',
+    approvalRequired: true,
+    dependsOn: [],
+    actionDigest: digest,
+  });
+
+  const proposal = (actions: PlannedAction[], cents: number): Proposal => ({
+    proposalId: 'p',
+    investigationId: 'inv',
+    evidenceDigest: 'e',
+    actionsDigest: 'a',
+    actions,
+    estimate: { proposedCents: cents, unitIds: [] },
+    createdAt: T,
+    expiresAt: T,
+  });
+
+  it('lists every action as added when there is no previous proposal', () => {
+    const seed = run(RAWS, CONFIRMATIONS);
+    const inv = openInvestigation(INSTALL, LOT, seed.signal, T);
+    const next = makeProposal(inv.investigationId, planFor(inv, []), T);
+    const diff = diffProposals(undefined, next);
+    expect(diff.removed).toEqual([]);
+    expect(diff.added.map(line => line.serial)).toEqual([S('00412'), S('00415'), S('00417')]);
+    expect(diff.estimateDeltaCents).toBe(next.estimate.proposedCents);
+    expect(diffProposals(next, next)).toEqual({ added: [], removed: [], estimateDeltaCents: 0 });
+  });
+
+  it('sorts by kind, serial, then action id, and treats a digest change as removed plus added', () => {
+    const keep = route('r-keep', 'M', 'same');
+    const prev = proposal([route('r-b', 'B', 'd1'), keep, route('r-a', 'A', 'old')], 800);
+    const review: PlannedAction = {
+      actionId: 'rev-1',
+      kind: 'CREATE_REVIEW_TASK',
+      investigationId: 'inv',
+      body: 'review',
+      summary: 'Review',
+      visibility: 'RESTRICTED_PROJECT',
+      executionAs: 'USER',
+      approvalRequired: true,
+      dependsOn: [],
+      actionDigest: 'd-rev',
+    };
+    const next = proposal([route('r-c', 'C', 'd1'), review, route('r-a', 'A', 'new'), keep], 500);
+    prev.actions.push({
+      actionId: 'wd-1',
+      kind: 'WITHDRAW_GUIDANCE',
+      investigationId: 'inv',
+      serial: 'A',
+      targetIssueId: 'issue-wd',
+      body: 'withdraw',
+      visibility: 'INTERNAL',
+      executionAs: 'USER',
+      approvalRequired: true,
+      dependsOn: [],
+      actionDigest: 'd-wd',
+    });
+    const diff = diffProposals(prev, next);
+    expect(diff.removed.map(line => line.actionId)).toEqual(['r-a', 'r-b', 'wd-1']);
+    expect(diff.added.map(line => line.actionId)).toEqual(['rev-1', 'r-a', 'r-c']);
+    expect(diff.added[0]).toEqual({ actionId: 'rev-1', kind: 'CREATE_REVIEW_TASK' });
+    expect(diff.removed[0]).toEqual({ actionId: 'r-a', kind: 'ROUTE_UNIT', serial: 'A', targetIssueId: 'issue-r-a' });
+    expect(diff.estimateDeltaCents).toBe(-300);
+  });
+});
+
+describe('safety brief facts', () => {
+  const seed = run(RAWS, CONFIRMATIONS);
+  const decisions = seed.units.map(unit =>
+    decideUnit(unit, unit.lot.status === 'RESOLVED' && unit.lot.lotId === LOT.lotId ? LOT : undefined, policy, T),
+  );
+
+  it('prints detection days, ship and serial range, each unit, and sibling lots', () => {
+    const facts = buildBriefFacts(LOT, seed.signal, seed.units, decisions, policy, [
+      { lotId: 'B26-01', n: 0, shippedUnits: 10, multiplier: null, status: 'INSUFFICIENT_DATA' },
+      { lotId: 'B25-11', n: 1, shippedUnits: 250, multiplier: 0.8, status: 'NORMAL' },
+    ]);
+    expect(facts.daysToDetection).toBe(10);
+    expect(facts.serialRange).toBe('VH3-B2609-*');
+    expect(facts.siblings.map(sibling => sibling.lotId)).toEqual(['B25-11', 'B26-01']);
+    expect(facts.units.map(unit => unit.serial)).toEqual(facts.unitsInScope.map(unit => unit.serial));
+    const needs = facts.units.find(unit => unit.serial === S('00418'));
+    expect(needs?.missing).toEqual(['INSTALLER_CERTIFIED']);
+    expect(needs?.ticketKeys).toEqual(['RMA-4']);
+
+    const text = templateBrief('brief-2', facts);
+    expect(text.startsWith('BatchShield brief [BS:brief-2]\n')).toBe(true);
+    expect(text).toContain('not a confirmed defect');
+    expect(text).toContain('Detected 10 days after the first report.');
+    expect(text).toContain(`Ship range: ${LOT.shipStart.slice(0, 10)} to ${LOT.shipEnd?.slice(0, 10)}`);
+    expect(text).toContain('Serial range: VH3-B2609-*');
+    expect(text).toContain('All 5 units remain in safety scope, including excluded units.');
+    expect(text).toContain(`${S('00412')} · eligible for field repair · missing: none`);
+    expect(text).toContain(`${S('00421')} · excluded from kit routing (stays in safety scope) · missing: none`);
+    expect(text).toContain(`${S('00418')} · needs evidence · missing: installer certificate`);
+    expect(text).toContain('Lot B25-11: 1 of 250 · 0.8× · normal');
+    expect(text).toContain('Lot B26-01: 0 of 10 · n/a× · insufficient data');
+    expect(text).toContain(`Policy: ${policy.sopTitle} (revision ${policy.revision})`);
+    expect(text).not.toContain('EXCLUDED_BY_RULE');
+    expect(text).not.toContain('INSUFFICIENT_DATA');
+  });
+
+  it('floors partial days and prefers a serial range over a prefix', () => {
+    const partial = buildBriefFacts(
+      { ...LOT, serialFrom: 'SN-0001', serialTo: 'SN-0100' },
+      { ...seed.signal, firstReportAt: T, thresholdCrossedAt: new Date(Date.parse(T) + 1.5 * 86_400_000).toISOString() },
+      seed.units,
+      decisions,
+      policy,
+    );
+    expect(partial.daysToDetection).toBe(1);
+    expect(partial.serialRange).toBe('SN-0001\u2013SN-0100');
+    const openEnded = { ...LOT, shipEnd: undefined, serialPrefix: undefined };
+    const bare = buildBriefFacts(openEnded, { ...seed.signal, firstReportAt: undefined, thresholdCrossedAt: undefined }, seed.units, decisions);
+    expect(bare.daysToDetection).toBeNull();
+    expect(bare.shipEnd).toBeUndefined();
+    expect(bare.serialRange).toBeUndefined();
+    const ship = templateBrief('brief-3', bare).split('\n').find(line => line.startsWith('Ship range:'));
+    expect(ship).toBe(`Ship range: ${openEnded.shipStart.slice(0, 10)}`);
+    expect(templateBrief('brief-3', bare)).toContain('Days to detection: n/a.');
+  });
+
+  it('passes sibling lots into the safety-review brief without changing digests', () => {
+    const inv = openInvestigation(INSTALL, LOT, seed.signal, T);
+    const input = {
+      investigation: inv,
+      lot: LOT,
+      policy,
+      signal: seed.signal,
+      units: seed.units,
+      decisions,
+      ledger: [],
+    };
+    const bare = planInvestigation(input);
+    const withSiblings = planInvestigation({
+      ...input,
+      siblings: [{ lotId: 'B25-11', n: 1, shippedUnits: 250, multiplier: 0.8, status: 'NORMAL' }],
+    });
+    expect(withSiblings.evidenceDigest).toBe(bare.evidenceDigest);
+    expect(withSiblings.actionsDigest).toBe(bare.actionsDigest);
+    expect(withSiblings.automatic.map(action => action.actionDigest)).toEqual(bare.automatic.map(action => action.actionDigest));
+    const safety = withSiblings.automatic.find(action => action.kind === 'CREATE_SAFETY_REVIEW');
+    expect(safety?.body).toContain('Lot B25-11: 1 of 250 · 0.8× · normal');
+    expect(safety?.body).toContain('Detected 10 days after the first report.');
+    expect(safety?.body).toContain('not a confirmed defect');
   });
 });
