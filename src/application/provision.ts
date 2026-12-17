@@ -250,6 +250,16 @@ function configSignature(config: BsConfig): string {
   });
 }
 
+// Project names are unique per site: if ours is taken, add the key.
+async function withFreeName<T>(name: string, key: string, create: (name: string) => Promise<T>): Promise<T> {
+  try {
+    return await create(name);
+  } catch (error) {
+    if (!/name already exists/i.test(message(error))) throw error;
+    return create(`${name} (${key})`);
+  }
+}
+
 export async function advanceProvision(
   input: { accountId: string; projectKey: string; investigationProjectKey: string; deadlineMs: number },
   deps: ProvisionDeps,
@@ -293,11 +303,11 @@ export async function advanceProvision(
       record.rmaProjectId = existing.id;
       return `Using project ${projectKey}`;
     }
-    const created = await deps.createServiceProject({
+    const created = await withFreeName(RMA_PROJECT_NAME, projectKey, (name) => deps.createServiceProject({
       key: projectKey,
-      name: RMA_PROJECT_NAME,
+      name,
       leadAccountId: input.accountId,
-    });
+    }));
     if (created.projectTypeKey !== 'service_desk') throw new Error(`${projectKey} is not a service desk`);
     record.rmaProjectId = created.id;
     return `Created project ${projectKey}`;
@@ -310,11 +320,11 @@ export async function advanceProvision(
       if (existing.style !== 'classic') throw new Error(COMPANY_MANAGED);
       return `Using project ${investigationProjectKey}`;
     }
-    const created = await deps.createBusinessProject({
+    const created = await withFreeName(INVESTIGATION_PROJECT_NAME, investigationProjectKey, (name) => deps.createBusinessProject({
       key: investigationProjectKey,
-      name: INVESTIGATION_PROJECT_NAME,
+      name,
       leadAccountId: input.accountId,
-    });
+    }));
     if (created.style !== 'classic') throw new Error(COMPANY_MANAGED);
     return `Created project ${investigationProjectKey}`;
   });
@@ -428,8 +438,9 @@ export async function advanceProvision(
     const before = await deps.getConfig();
     const detected = await deps.detectConfig(projectId);
     const projectIds = [...detected.mapping.projectIds];
+    // Keep intake projects added earlier (such as RMA-EU) while they still exist.
     for (const id of before?.mapping.projectIds ?? []) {
-      if (!projectIds.includes(id)) projectIds.push(id);
+      if (!projectIds.includes(id) && await deps.getProject(id)) projectIds.push(id);
     }
     detected.mapping = { ...detected.mapping, projectIds };
     detected.investigationProjectKey = investigationProjectKey;

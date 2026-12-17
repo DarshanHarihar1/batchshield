@@ -66,7 +66,9 @@ function world() {
     putProvision: async (record) => {
       state.record = structuredClone(record);
     },
-    getProject: async (key) => state.projects.get(key) ?? null,
+    getProject: async (keyOrId) => state.projects.get(keyOrId)
+      ?? [...state.projects.values()].find((item) => item.id === keyOrId)
+      ?? null,
     createServiceProject: async (input) => {
       log.push(`project ${input.key}`);
       const created = project(input.key, 'service_desk', '', input.name);
@@ -197,9 +199,10 @@ describe('provision', () => {
     const site = world();
     site.state.config = {
       installationId: 'keep-me',
-      mapping: { projectIds: ['other'], fields: {} },
+      mapping: { projectIds: ['p-eu'], fields: {} },
       faultCodes: [],
     };
+    site.state.projects.set('EU', project('EU', 'service_desk', 'classic', 'EU'));
     const result = await run(site, 1_000_000);
     expect(result.done).toBe(true);
     const expected = ['project RMA', 'project BSI'];
@@ -223,7 +226,7 @@ describe('provision', () => {
     expect(site.state.scheme?.grants).toHaveLength(INVESTIGATION_PERMISSIONS.length * 4);
     expect(site.state.assigned).toBe(site.state.scheme?.id);
     expect(site.state.config?.installationId).toBe('keep-me');
-    expect(site.state.config?.mapping.projectIds).toEqual(['p-rma', 'other']);
+    expect(site.state.config?.mapping.projectIds).toEqual(['p-rma', 'p-eu']);
     expect(site.state.config?.investigationProjectKey).toBe('BSI');
   });
 
@@ -293,6 +296,17 @@ describe('provision', () => {
     await run(site, 1_000_000);
     const calls = site.optionCalls.filter((call) => call.fieldId === 'cf-fault');
     expect(calls.map((call) => call.options)).toEqual([['F02 Overheat', 'F03 Boot loop', 'E-RLY-07']]);
+  });
+
+  it('drops an earlier intake project that no longer exists', async () => {
+    const site = world();
+    site.state.config = {
+      installationId: 'keep-me',
+      mapping: { projectIds: ['p-gone'], fields: {} },
+      faultCodes: [],
+    };
+    expect((await run(site, 1_000_000)).done).toBe(true);
+    expect(site.state.config?.mapping.projectIds).toEqual(['p-rma']);
   });
 
   it('finishes setup on a plan without custom permission schemes', async () => {

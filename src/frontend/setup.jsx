@@ -52,6 +52,8 @@ const App = () => {
   const [revision, setRevision] = useState('');
   const [reviewDueAt, setReviewDueAt] = useState('');
   const [policyStatus, setPolicyStatus] = useState('');
+  // Text fields are uncontrolled (controlled UI Kit fields drop keystrokes); remount them when saved values load.
+  const [policyLoads, setPolicyLoads] = useState(0);
   const [demoProgress, setDemoProgress] = useState('0 of 8 requests');
   const [demoStatus, setDemoStatus] = useState('Not started');
   const [investigationKey, setInvestigationKey] = useState('');
@@ -79,6 +81,7 @@ const App = () => {
       setSopTitle(typeof policy.sopTitle === 'string' ? policy.sopTitle : '');
       setRevision(typeof policy.revision === 'string' ? policy.revision : '');
       setReviewDueAt(typeof policy.reviewDueAt === 'string' ? policy.reviewDueAt : '');
+      setPolicyLoads((count) => count + 1);
     }
   };
 
@@ -296,9 +299,9 @@ const App = () => {
 
       <Heading as="h2">Provision</Heading>
       <Label labelFor="bs-project-key">Project key</Label>
-      <Textfield id="bs-project-key" value={projectKey} onChange={(event) => setProjectKey(readField(event))} />
+      <Textfield id="bs-project-key" defaultValue={projectKey} onChange={(event) => setProjectKey(readField(event))} />
       <Label labelFor="bs-inv-key">Investigation project key</Label>
-      <Textfield id="bs-inv-key" value={investigationProjectKey} onChange={(event) => setInvestigationProjectKey(readField(event))} />
+      <Textfield id="bs-inv-key" defaultValue={investigationProjectKey} onChange={(event) => setInvestigationProjectKey(readField(event))} />
       <Button isDisabled={busy} onClick={provision}>Provision</Button>
       {provisionSteps.map((step) => (
         <Inline key={step.id} space="space.100" alignBlock="center">
@@ -332,21 +335,21 @@ const App = () => {
 
       <Heading as="h2">Lots and policy</Heading>
       <Label labelFor="bs-lots-csv">Lots CSV</Label>
-      <TextArea id="bs-lots-csv" value={csv} onChange={(event) => setCsv(readField(event))} />
+      <TextArea id="bs-lots-csv" defaultValue={csv} onChange={(event) => setCsv(readField(event))} />
       <Button isDisabled={busy} onClick={importCsv}>Import</Button>
       {importStatus ? <Text>{importStatus}</Text> : null}
       <Label labelFor="bs-approver">Approver account id</Label>
-      <Textfield id="bs-approver" value={approverAccountId} onChange={(event) => setApproverAccountId(readField(event))} />
+      <Textfield id="bs-approver" key={`bs-approver-${policyLoads}`} defaultValue={approverAccountId} onChange={(event) => setApproverAccountId(readField(event))} />
       <Label labelFor="bs-owner">Owner account id</Label>
-      <Textfield id="bs-owner" value={ownerAccountId} onChange={(event) => setOwnerAccountId(readField(event))} />
+      <Textfield id="bs-owner" key={`bs-owner-${policyLoads}`} defaultValue={ownerAccountId} onChange={(event) => setOwnerAccountId(readField(event))} />
       <Label labelFor="bs-reviewer">Safety reviewer account id</Label>
-      <Textfield id="bs-reviewer" value={safetyReviewerAccountId} onChange={(event) => setSafetyReviewerAccountId(readField(event))} />
+      <Textfield id="bs-reviewer" key={`bs-reviewer-${policyLoads}`} defaultValue={safetyReviewerAccountId} onChange={(event) => setSafetyReviewerAccountId(readField(event))} />
       <Label labelFor="bs-sop">SOP title</Label>
-      <Textfield id="bs-sop" value={sopTitle} onChange={(event) => setSopTitle(readField(event))} />
+      <Textfield id="bs-sop" key={`bs-sop-${policyLoads}`} defaultValue={sopTitle} onChange={(event) => setSopTitle(readField(event))} />
       <Label labelFor="bs-revision">Revision</Label>
-      <Textfield id="bs-revision" value={revision} onChange={(event) => setRevision(readField(event))} />
+      <Textfield id="bs-revision" key={`bs-revision-${policyLoads}`} defaultValue={revision} onChange={(event) => setRevision(readField(event))} />
       <Label labelFor="bs-review-due">Review due date</Label>
-      <Textfield id="bs-review-due" value={reviewDueAt} onChange={(event) => setReviewDueAt(readField(event))} />
+      <Textfield id="bs-review-due" key={`bs-review-due-${policyLoads}`} defaultValue={reviewDueAt} onChange={(event) => setReviewDueAt(readField(event))} />
       <Button isDisabled={busy} onClick={save}>Save</Button>
       {policyStatus ? <Text>{policyStatus}</Text> : null}
 

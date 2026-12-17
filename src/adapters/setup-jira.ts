@@ -686,7 +686,8 @@ export async function listProjectRoles(): Promise<{ id: string; name: string }[]
   const list = Array.isArray(got.body) ? got.body : valuesOf(got.body);
   const roles: { id: string; name: string }[] = [];
   for (const item of list) {
-    if (!isRecord(item)) continue;
+    // Roles with a scope belong to one team-managed project and cannot go in a permission scheme.
+    if (!isRecord(item) || item.scope) continue;
     const id = idOf(item.id);
     const name = typeof item.name === 'string' ? item.name : '';
     if (id && name) roles.push({ id, name });
@@ -712,8 +713,8 @@ function grantsFrom(body: unknown): PermissionGrant[] {
   return grants;
 }
 
-function holderBody(holder: PermissionGrant['holder']): { type: string; parameter: string; value?: string } {
-  if (holder.value) return { type: holder.type, parameter: holder.parameter, value: holder.value };
+// Jira rejects a holder with both `parameter` and `value`, and reads users only from `parameter`.
+function holderBody(holder: PermissionGrant['holder']): { type: string; parameter: string } {
   return { type: holder.type, parameter: holder.parameter };
 }
 

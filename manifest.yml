@@ -221,3 +221,5 @@ permissions:
     - read:servicedesk-request
     - write:servicedesk-request
     - storage:app
+    - read:requesttype:jira-service-management
+    - write:requesttype:jira-service-management
