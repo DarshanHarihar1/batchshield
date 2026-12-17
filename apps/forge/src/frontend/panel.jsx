@@ -327,7 +327,7 @@ const App = () => {
                       onChange={(next) => setConfirmed(readValue(next))}
                     />
                   ) : (
-                    <Textfield id="bs-evidence-value" value={confirmed} onChange={(event) => setConfirmed(readValue(event))} />
+                    <Textfield id="bs-evidence-value" key={keyName} onChange={(event) => setConfirmed(readValue(event))} />
                   )}
                   <Label labelFor="bs-evidence-source">Verification source</Label>
                   <Select
@@ -337,7 +337,7 @@ const App = () => {
                     onChange={(next) => setSource(readValue(next))}
                   />
                   <Label labelFor="bs-evidence-ref">Source reference</Label>
-                  <Textfield id="bs-evidence-ref" value={sourceRef} onChange={(event) => setSourceRef(readValue(event))} />
+                  <Textfield id="bs-evidence-ref" onChange={(event) => setSourceRef(readValue(event))} />
                   {formError ? <Text>{formError}</Text> : null}
                 </Stack>
               </ModalBody>

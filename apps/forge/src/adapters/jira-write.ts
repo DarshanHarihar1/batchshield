@@ -142,34 +142,15 @@ function actionIdIn(body: string): string {
 }
 
 export async function postInternalComment(issueId: string, body: string): Promise<{ id: string }> {
-  const got = await call('user', 'POST', route`/rest/servicedeskapi/request/${issueId}/comment`, {
-    body,
-    public: false,
-  });
+  // Platform API + sd.public.comment works for every JSM issue, including ones with no request type
+  // (the servicedeskapi request endpoint 404s on those). The marker property rides along in the same call.
+  const actionId = actionIdIn(body);
+  const properties: { key: string; value: unknown }[] = [{ key: 'sd.public.comment', value: { internal: true } }];
+  if (actionId) properties.push({ key: 'batchshield.actionId', value: { actionId } });
+  const got = await call('user', 'POST', route`/rest/api/2/issue/${issueId}/comment`, { body, properties });
   if (got.status < 200 || got.status >= 300) throw reject(got.status, got.body);
   const id = isRecord(got.body) ? idOf(got.body.id) : '';
   if (!id) throw new Error('Jira comment create returned no id');
-  const actionId = actionIdIn(body);
-  if (actionId) {
-    try {
-      const put = await call(
-        'user',
-        'PUT',
-        route`/rest/api/3/issue/${issueId}/comment/${id}/properties/batchshield.actionId`,
-        { actionId },
-      );
-      if (put.status < 200 || put.status >= 300) {
-        console.log(JSON.stringify({ bs: 'comment-property', issueId, id, status: put.status }));
-      }
-    } catch (error) {
-      console.log(JSON.stringify({
-        bs: 'comment-property',
-        issueId,
-        id,
-        error: error instanceof Error ? error.message : String(error),
-      }));
-    }
-  }
   return { id };
 }
 

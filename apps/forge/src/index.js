@@ -59,13 +59,17 @@ resolver.define('bsConfirm', async ({ payload, context }) => {
 resolver.define('bsApprove', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const proposalId = typeof body.proposalId === 'string' ? body.proposalId : '';
-  return approve({ proposalId }, accountIdFrom(context), buildDeps());
+  const result = await approve({ proposalId }, accountIdFrom(context), buildDeps());
+  console.log(JSON.stringify({ bs: 'approve', result }));
+  return result;
 });
 
 resolver.define('bsContinue', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const investigationId = typeof body.investigationId === 'string' ? body.investigationId : '';
-  return continueExecution({ investigationId }, accountIdFrom(context), buildDeps());
+  const result = await continueExecution({ investigationId }, accountIdFrom(context), buildDeps());
+  console.log(JSON.stringify({ bs: 'continue', result }));
+  return result;
 });
 
 resolver.define('bsConfigure', async ({ payload }) => {
