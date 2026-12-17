@@ -64,4 +64,4 @@ forge deploy -e development
 ## Limits
 
 - Portal group placement of the request type is manual.
-- The LLM is used only for wording (the evidence request draft and the safety brief summary). Decisions and numbers never come from it.
+- The LLM does two things: it words the evidence request draft and the safety brief summary, and it reads a missing serial or fault code from the customer's own text. A value read that way is always marked unconfirmed and must be confirmed by a person before a unit can be eligible. Eligibility, counts and dollar figures come from rules, never from the model.
