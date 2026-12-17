@@ -602,8 +602,10 @@ const App = () => {
             <Text>What should change: the lot count goes up by one and this request is not labelled Demo data.</Text>
           </Stack>
         ) : null}
-        <PrimaryButton isDisabled={locked} onClick={startDemo}>Start or resume demo run</PrimaryButton>
-        <Button appearance="warning" isDisabled={locked} onClick={() => setConfirmCleanup(true)}>Clean up demo run</Button>
+        <Inline space="space.100" shouldWrap>
+          <Button appearance="primary" isDisabled={locked} onClick={startDemo}>Start or resume demo run</Button>
+          <Button appearance="subtle" isDisabled={locked} onClick={() => setConfirmCleanup(true)}>Clean up demo run</Button>
+        </Inline>
       </Step>
 
       <Step number="4" title="Lots and policy" summary={policyState}>
@@ -619,7 +621,9 @@ const App = () => {
           onChange={(event) => setCsv(readField(event))}
         />
         <HelperMessage>Paste the lot file. Importing replaces the lots that are loaded.</HelperMessage>
-        <Button appearance="default" isDisabled={locked} onClick={importCsv}>Import lots</Button>
+        <Stack alignInline="start">
+          <Button appearance="default" isDisabled={locked} onClick={importCsv}>Import lots</Button>
+        </Stack>
         {importStatus ? (
           <SectionMessage appearance={importStatus.startsWith('Imported') ? 'success' : importStatus.startsWith('Importing') ? 'information' : 'error'}>
             <Text>{importStatus}</Text>
