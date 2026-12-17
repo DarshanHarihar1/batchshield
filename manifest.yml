@@ -10,49 +10,93 @@ modules:
       icon: resource:static;icons/batchshield.svg
       prompt: >
         You are BatchShield. You help the person viewing this request understand a suspected lot signal.
+        Call bs-lot-status to list suspected lots and what is pending.
         Facts come from BatchShield's rules. Call bs-explain-unit to explain a unit: which rule applied, which evidence is missing, and its source.
         Call bs-draft-evidence-request to draft the customer evidence request. The draft is internal and the assignee sends it.
         Call bs-safety-brief to write or update the safety-review brief.
+        When no request is open, pass issueKey, serial or lotId.
         Each action returns a message. Repeat it plainly; do not say something changed when it says nothing was posted.
         Report only what the actions return. Never invent numbers, serials or dates.
         Say "suspected signal, not a confirmed defect".
         If an action returns NOT_VISIBLE, say the user can't see every ticket involved.
       conversationStarters:
+        - Which lots look suspicious?
         - Explain the units on this request
         - Draft the evidence request for this customer
         - Update the safety-review brief
       actions:
+        - bs-lot-status
+        - bs-explain-unit
+        - bs-draft-evidence-request
+        - bs-safety-brief
+  rovo:mcp:
+    - key: bs-mcp
+      name: BatchShield
+      tools:
+        - bs-lot-status
         - bs-explain-unit
         - bs-draft-evidence-request
         - bs-safety-brief
   action:
+    - key: bs-lot-status
+      name: List suspected lots
+      function: act-lot-status
+      actionVerb: GET
+      description: Lists suspected lots and what is pending. Pass lotId to ask for one lot. A lot you cannot fully see returns only a count.
+      inputs:
+        lotId:
+          title: Lot
+          type: string
+          required: false
+          description: Lot id, for example B26-09. Leave empty to list every suspected lot.
     - key: bs-explain-unit
       name: Explain a unit
       function: act-explain-unit
       actionVerb: GET
-      description: Explains a unit on this request. Which rule applied, which evidence is missing, and its source. Optional serial; otherwise the units on this request.
+      description: Explains a unit. Which rule applied, which evidence is missing, and its source. Pass issueKey or serial when no Jira issue is open.
       inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Issue key, for example RMA-4. Used when no Jira issue is open.
         serial:
           title: Serial
           type: string
           required: false
-          description: Serial number of one unit. Leave empty to use the units on this request.
+          description: Serial number of one unit. Leave empty to use the units on the issue.
     - key: bs-draft-evidence-request
       name: Draft the evidence request
       function: act-draft-evidence
       actionVerb: CREATE
-      description: Drafts the customer evidence request as an internal comment. The assignee checks it, then sends it. Optional serial.
+      description: Drafts the customer evidence request as an internal comment. The assignee checks it, then sends it. Pass issueKey or serial when no Jira issue is open.
       inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Issue key, for example RMA-4. Used when no Jira issue is open.
         serial:
           title: Serial
           type: string
           required: false
-          description: Serial number of one unit. Leave empty to use the unit on this request.
+          description: Serial number of one unit. Leave empty to use the unit on the issue.
     - key: bs-safety-brief
       name: Update the safety-review brief
       function: act-safety-brief
       actionVerb: CREATE
-      description: Writes or updates the safety-review brief on the safety issue for the open investigation that includes this request.
+      description: Writes or updates the safety-review brief for the open investigation. Pass issueKey or lotId when no Jira issue is open.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Issue key, for example RMA-4. Used when no Jira issue is open.
+        lotId:
+          title: Lot
+          type: string
+          required: false
+          description: Lot id, for example B26-09. Uses the open investigation for that lot.
   jira:issuePanel:
     - key: bs-panel
       title: BatchShield
@@ -88,6 +132,8 @@ modules:
       timeoutSeconds: 120
     - key: resolver
       handler: index.handler
+    - key: act-lot-status
+      handler: agent.lotStatus
     - key: act-explain-unit
       handler: agent.explainUnit
     - key: act-draft-evidence
@@ -100,6 +146,14 @@ app:
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/0ddb0864-6b8a-4d2e-83fd-db7c52173824
+  rovo:
+    tag: bshield
+    description: Detects suspect hardware lots in RMA requests and routes field repairs safely
+    keywords:
+      - rma
+      - lot-signal
+      - field-repair
+      - safety
   storage:
     entities:
       - name: bslock

@@ -59,6 +59,8 @@ export type AppDeps = {
   findLink(as: AsWho, issueId: string, otherIssueId: string): Promise<MarkerSearch>;
   visibleIssueIds(issueIds: string[]): Promise<Set<string>>;
   canSeeIssue(issueId: string): Promise<boolean>;
+  /** Issue key to id, as the invoking user. Undefined when Jira does not return the issue. */
+  lookupIssueByKey?(issueKey: string): Promise<{ id: string; key: string } | undefined>;
   nowMs(): number;
   /** Test hook forwarded to the executor. Production leaves it unset. */
   afterWrite?(action: PlannedAction): void;

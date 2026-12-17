@@ -1,16 +1,12 @@
-import { draftEvidenceRequest, explainUnits, updateSafetyBrief } from './application/agent';
+import { actionInputFrom, draftEvidenceRequest, explainUnits, resolveAgentRequest, updateSafetyBrief } from './application/agent';
+import { lotStatus as readLotStatus } from './application/lot-status';
 import { briefWording, evidenceRequestWording } from './adapters/llm';
 import { buildDeps } from './wiring';
 
-function requestFrom(payload, context) {
-  const jira = payload && payload.context && payload.context.jira ? payload.context.jira : {};
-  const rawId = jira.issueId;
-  const issueId = rawId === undefined || rawId === null ? '' : String(rawId);
-  const issueKey = typeof jira.issueKey === 'string' ? jira.issueKey : '';
-  const accountId = context && typeof context.accountId === 'string' ? context.accountId : '';
-  const request = { issueId, issueKey, accountId };
-  if (typeof payload?.serial === 'string' && payload.serial.trim()) request.serial = payload.serial;
-  return request;
+async function resolvedRequest(payload, context) {
+  const deps = buildDeps();
+  const resolved = await resolveAgentRequest(actionInputFrom(payload, context), deps);
+  return { deps, resolved };
 }
 
 const FAILED = {
@@ -29,11 +25,15 @@ function said(result, ok) {
 }
 
 export async function explainUnit(payload, context) {
-  return said(await explainUnits(requestFrom(payload, context), buildDeps()), r => `${r.units.length} unit(s) explained.`);
+  const { deps, resolved } = await resolvedRequest(payload, context);
+  if (!resolved.ok) return said(resolved, () => '');
+  return said(await explainUnits(resolved.request, deps), r => `${r.units.length} unit(s) explained.`);
 }
 
 export async function draftEvidence(payload, context) {
-  const result = await draftEvidenceRequest(requestFrom(payload, context), buildDeps(), { evidenceRequestWording });
+  const { deps, resolved } = await resolvedRequest(payload, context);
+  if (!resolved.ok) return said(resolved, () => '');
+  const result = await draftEvidenceRequest(resolved.request, deps, { evidenceRequestWording });
   return said(result, r =>
     r.existing
       ? 'A draft for this evidence gap already exists on the request. Nothing new was posted.'
@@ -41,9 +41,17 @@ export async function draftEvidence(payload, context) {
 }
 
 export async function safetyBrief(payload, context) {
-  const result = await updateSafetyBrief(requestFrom(payload, context), buildDeps(), { briefWording });
+  const { deps, resolved } = await resolvedRequest(payload, context);
+  if (!resolved.ok) return said(resolved, () => '');
+  const result = await updateSafetyBrief(resolved.request, deps, { briefWording });
   return said(result, r =>
     r.existing
       ? 'The brief already matches the current facts. Nothing new was posted.'
       : `Brief posted on ${r.issueKey}.`);
+}
+
+export async function lotStatus(payload, context) {
+  const lotId = typeof payload?.lotId === 'string' ? payload.lotId : undefined;
+  const result = await readLotStatus({ ...(lotId ? { lotId } : {}) }, buildDeps());
+  return said(result, r => r.message);
 }

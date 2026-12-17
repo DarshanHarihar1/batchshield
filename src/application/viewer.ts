@@ -176,7 +176,7 @@ async function visibleKey(deps: AppDeps, issueId: string | undefined, issueKey: 
   return issueKey;
 }
 
-function proposalStatus(
+export function proposalStatus(
   proposal: Proposal | undefined,
   approved: boolean,
   evidenceMatches: boolean,

@@ -37,7 +37,83 @@ export type AgentRequest = {
   issueKey: string;
   accountId: string;
   serial?: string;
+  lotId?: string;
 };
+
+export type ActionInput = {
+  issueId: string;
+  issueKey: string;
+  accountId: string;
+  serial?: string;
+  lotId?: string;
+  inputIssueKey?: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Action payload. Jira context wins over issueKey. Serial is kept as typed, including spaces. */
+export function actionInputFrom(payload: unknown, context: unknown): ActionInput {
+  const body = isRecord(payload) ? payload : {};
+  const ctx = isRecord(body.context) ? body.context : {};
+  const jira = isRecord(ctx.jira) ? ctx.jira : {};
+  const rawId = jira.issueId;
+  const account = isRecord(context) ? context.accountId : '';
+  const input: ActionInput = {
+    issueId: rawId === undefined || rawId === null ? '' : String(rawId),
+    issueKey: typeof jira.issueKey === 'string' ? jira.issueKey : '',
+    accountId: typeof account === 'string' ? account : '',
+  };
+  if (typeof body.serial === 'string' && body.serial.trim()) input.serial = body.serial;
+  if (typeof body.lotId === 'string' && body.lotId.trim()) input.lotId = body.lotId.trim();
+  if (typeof body.issueKey === 'string' && body.issueKey.trim()) input.inputIssueKey = body.issueKey.trim();
+  return input;
+}
+
+function requestOf(issueId: string, issueKey: string, input: ActionInput): AgentRequest {
+  const request: AgentRequest = { issueId, issueKey, accountId: input.accountId };
+  if (input.serial) request.serial = input.serial;
+  if (input.lotId) request.lotId = input.lotId;
+  return request;
+}
+
+async function findIssueIdByKey(deps: AppDeps, issueKey: string): Promise<string | undefined> {
+  if (deps.lookupIssueByKey) {
+    const found = await deps.lookupIssueByKey(issueKey);
+    if (found?.id) return found.id;
+  }
+  const tickets = await deps.listTickets();
+  const ticket = tickets.find((record) => record.ticket.key === issueKey);
+  if (ticket) return ticket.ticket.issueId;
+  const investigations = await deps.listInvestigations();
+  for (const investigation of investigations) {
+    if (investigation.investigationIssueKey === issueKey && investigation.investigationIssueId) {
+      return investigation.investigationIssueId;
+    }
+    if (investigation.safetyIssueKey === issueKey && investigation.safetyIssueId) {
+      return investigation.safetyIssueId;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Jira context issue, then issueKey looked up as the user, then serial or lotId.
+ * An issueKey that is unknown or not visible does not fall through.
+ */
+export async function resolveAgentRequest(
+  input: ActionInput,
+  deps: AppDeps,
+): Promise<{ ok: true; request: AgentRequest } | { ok: false; reason: 'NO_ISSUE' | 'NOT_VISIBLE' }> {
+  if (input.issueId) return { ok: true, request: requestOf(input.issueId, input.issueKey, input) };
+  const key = input.inputIssueKey ?? '';
+  if (!key) return { ok: true, request: requestOf('', '', input) };
+  const issueId = await findIssueIdByKey(deps, key);
+  if (!issueId) return { ok: false, reason: 'NO_ISSUE' };
+  if (!(await deps.canSeeIssue(issueId))) return { ok: false, reason: 'NOT_VISIBLE' };
+  return { ok: true, request: requestOf(issueId, key, input) };
+}
 
 type ExplainedUnit = {
   explanation: UnitExplanation;
@@ -277,10 +353,13 @@ export async function updateSafetyBrief(
   deps: AppDeps,
   wording: BriefWording,
 ): Promise<SafetyBriefResult> {
-  if (!request.issueId) return { ok: false, reason: 'NO_INVESTIGATION' };
+  const lotId = request.lotId?.trim() ?? '';
+  if (!request.issueId && !lotId) return { ok: false, reason: 'NO_INVESTIGATION' };
   const world = await loadWorld(deps, deps.nowMs());
   if (!world) return { ok: false, reason: 'NO_INVESTIGATION' };
-  const investigation = await investigationForIssue(deps, world, request.issueId);
+  const investigation = request.issueId
+    ? await investigationForIssue(deps, world, request.issueId)
+    : await openInvestigation(deps, lotId);
   if (!investigation) return { ok: false, reason: 'NO_INVESTIGATION' };
   if (!(await seesEveryUnitIssue(deps, world, investigation.lotId))) return { ok: false, reason: 'NOT_VISIBLE' };
   if (!investigation.safetyIssueId) return { ok: false, reason: 'NO_SAFETY_ISSUE' };

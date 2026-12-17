@@ -264,3 +264,14 @@ export async function canSeeIssue(issueId: string): Promise<boolean> {
   if (got.status >= 500) throw reject(got.status, got.body);
   return false;
 }
+
+/** As the invoking user. A miss is undefined; stored tickets still identify a hidden issue. */
+export async function lookupIssueByKey(issueKey: string): Promise<{ id: string; key: string } | undefined> {
+  const got = await call('user', 'GET', route`/rest/api/3/issue/${issueKey}?fields=id`);
+  if (got.status >= 500) throw reject(got.status, got.body);
+  if (got.status !== 200 || !isRecord(got.body)) return undefined;
+  const id = idOf(got.body.id);
+  if (!id) return undefined;
+  const key = typeof got.body.key === 'string' && got.body.key ? got.body.key : issueKey;
+  return { id, key };
+}

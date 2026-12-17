@@ -1,0 +1,50 @@
+# BatchShield
+
+BatchShield reads RMA requests, flags a lot when returns run well above the baseline, and says which units can go to a field repair. A suspected signal is not a confirmed defect.
+
+## Connect
+
+MCP URL: `https://mcp.atlassian.com/forge/0ddb0864-6b8a-4d2e-83fd-db7c52173824`
+
+A site admin enables the tools under Atlassian Administration → Apps → Sites → site → Connected apps.
+
+The tools run as the person who is signed in. They return nothing that person cannot fully see.
+
+## Tools
+
+Call these when no Jira issue is open by passing `issueKey` (for example `RMA-4`), `serial`, or `lotId`. If an issue is open, the Jira issue is used and those inputs are not required.
+
+### bs-lot-status
+
+Lists suspected lots and what is still pending. Pass `lotId` to ask for one lot, or leave it empty to list every suspected lot.
+
+Each lot includes the product, status, units counted, shipped units, multiplier, expected count, counts by state, units that need evidence and the missing evidence labels, proposal status, and money in cents (proposed, applied, under review, confirmed). The investigation key is included only when the caller can see that issue.
+
+A lot whose unit tickets the caller cannot all see comes back as `lotId`, `partial: true`, `visible`, and `total` only.
+
+### bs-explain-unit
+
+Explains one unit or the units on an issue: which rule applied, which evidence is missing, and its source. Pass `issueKey`, or `serial` for one unit.
+
+### bs-draft-evidence-request
+
+Drafts the customer evidence request as an internal comment. Pass `issueKey` or `serial`. The draft is internal. A person checks it and sends it.
+
+### bs-safety-brief
+
+Writes or updates the safety-review brief on the open investigation. Pass `issueKey` or `lotId`. `lotId` uses the open investigation for that lot.
+
+## Flow
+
+1. `bs-lot-status` to see which lots look suspicious and what is pending.
+2. `bs-explain-unit` with an `issueKey` or `serial` from that lot.
+3. `bs-draft-evidence-request` for a unit that needs evidence.
+4. `bs-safety-brief` with the `issueKey` or `lotId` when the safety review should be updated.
+
+## Rules
+
+- Report the `message` each tool returns. If it says nothing was posted, do not say that something changed.
+- Say "suspected signal, not a confirmed defect".
+- Drafts are internal. A person sends them.
+- If a tool returns `NOT_VISIBLE`, say the caller cannot see every ticket involved.
+- Never invent numbers, serials, or dates. Money amounts are cents.

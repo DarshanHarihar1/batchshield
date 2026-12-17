@@ -6,6 +6,7 @@ import {
   findIssuesByMarker,
   findLink,
   linkIssues,
+  lookupIssueByKey,
   postComment,
   postInternalComment,
   visibleIssueIds,
@@ -66,6 +67,7 @@ export function buildDeps(): AppDeps {
     findLink,
     visibleIssueIds,
     canSeeIssue,
+    lookupIssueByKey,
     nowMs: () => Date.now(),
   };
 }
