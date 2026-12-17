@@ -1,59 +1,103 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
+  Box,
   Button,
   DynamicTable,
+  EmptyState,
   ErrorMessage,
   Heading,
+  Inline,
   Link,
+  LinkButton,
   Lozenge,
+  SectionMessage,
+  Spinner,
   Stack,
   Text,
+  xcss,
 } from '@forge/react';
 import { invoke, router } from '@forge/bridge';
 
-const HEAD = [
-  { key: 'lot', content: 'Lot' },
-  { key: 'product', content: 'Product' },
-  { key: 'supplier', content: 'Supplier' },
-  { key: 'component', content: 'Component lot' },
-  { key: 'status', content: 'Status' },
-  { key: 'units', content: 'Units' },
-  { key: 'multiple', content: 'Multiple' },
-  { key: 'investigation', content: 'Investigation' },
-  { key: 'hold', content: 'Hold' },
-  { key: 'safety', content: 'Safety' },
-  { key: 'plan', content: 'Plan' },
-  { key: 'money', content: 'Money' },
-  { key: 'pack', content: 'Evidence pack' },
-];
+const card = xcss({
+  backgroundColor: 'elevation.surface.raised',
+  padding: 'space.200',
+  borderColor: 'color.border',
+  borderWidth: 'border.width',
+  borderStyle: 'solid',
+  borderRadius: 'radius.medium',
+});
 
-function statusText(status) {
-  if (status === 'SUSPECTED') return 'Suspected';
-  if (status === 'NORMAL') return 'Normal';
-  if (status === 'INSUFFICIENT_DATA') return 'Insufficient data';
-  return '—';
-}
+const HEAD = {
+  cells: [
+    { key: 'lot', content: 'Lot', width: 18 },
+    { key: 'status', content: 'Status', width: 12 },
+    { key: 'units', content: 'Units', width: 14 },
+    { key: 'estimates', content: 'Estimates', width: 20 },
+    { key: 'source', content: 'Supplier', width: 20 },
+    { key: 'hold', content: 'Hold', width: 16 },
+  ],
+};
 
-function statusAppearance(status) {
-  if (status === 'SUSPECTED') return 'warning';
+export function signalAppearance(status) {
+  if (status === 'SUSPECTED') return 'moved';
   if (status === 'NORMAL') return 'success';
   return 'default';
 }
 
-function times(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '—';
+function signalLabel(status) {
+  if (status === 'SUSPECTED') return 'Suspected';
+  if (status === 'NORMAL') return 'Normal';
+  if (status === 'INSUFFICIENT_DATA') return 'Insufficient data';
+  return 'Unknown';
 }
 
-function textOrDash(value) {
-  return value ? String(value) : '—';
+function formatCount(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '0';
+  return amount.toLocaleString('en-US');
 }
 
-function moneyLine(row) {
-  const money = row.money || {};
-  return `Proposed estimate ${money.proposed || '$0'} · Applied estimate ${money.applied || '$0'} · Realised estimate ${money.realisedEstimate || '$0'}`;
+function formatTimes(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '';
 }
 
-function SetupLink() {
+function shown(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  const text = String(value).trim();
+  if (!text || text === 'undefined' || text === 'null') return fallback;
+  return text;
+}
+
+function moneyText(value) {
+  return shown(value, '$0');
+}
+
+function plainError(error) {
+  const text = error instanceof Error ? error.message : String(error ?? '');
+  if (!text || text === 'undefined' || text === 'null') return 'Something went wrong. Try again.';
+  return text;
+}
+
+function LoadingLine() {
+  return (
+    <Inline space="space.100" alignBlock="center">
+      <Spinner size="small" label="Loading…" />
+      <Text>Loading…</Text>
+    </Inline>
+  );
+}
+
+function Fact({ label, children }) {
+  if (children === undefined || children === null || children === '') return null;
+  return (
+    <Inline space="space.100" alignBlock="center" shouldWrap>
+      <Text color="color.text.subtle">{label}</Text>
+      {typeof children === 'string' || typeof children === 'number' ? <Text>{String(children)}</Text> : children}
+    </Inline>
+  );
+}
+
+function OpenSetup() {
   const [href, setHref] = useState('');
   useEffect(() => {
     let live = true;
@@ -64,27 +108,75 @@ function SetupLink() {
       live = false;
     };
   }, []);
-  if (href) return <Link href={href}>BatchShield setup</Link>;
+  if (href) return <LinkButton href={href} appearance="primary">Open setup</LinkButton>;
   return (
-    <Button onClick={() => router.navigate({ target: 'module', moduleKey: 'bs-setup' })}>
-      BatchShield setup
+    <Button appearance="primary" onClick={() => router.navigate({ target: 'module', moduleKey: 'bs-setup' })}>
+      Open setup
     </Button>
   );
 }
 
-function EmptyLots() {
+function investigationNode(row) {
+  if (row.investigationKey) return <Link href={`/browse/${row.investigationKey}`}>{`Open ${row.investigationKey}`}</Link>;
+  if (row.investigationRestricted) return <Text>Restricted</Text>;
+  return <Text>Not opened</Text>;
+}
+
+function estimateLines(money) {
+  const figures = money || {};
   return (
-    <Stack space="space.100">
-      <Text>No lots yet. Load lots on the setup page.</Text>
-      <SetupLink />
+    <Stack space="space.050">
+      <Text>{`Proposed ${moneyText(figures.proposed)}`}</Text>
+      <Text>{`Applied ${moneyText(figures.applied)}`}</Text>
+      <Text>{`Realised ${moneyText(figures.realisedEstimate)}`}</Text>
     </Stack>
   );
 }
 
-function investigationCell(row) {
-  if (row.investigationKey) return <Link href={`/browse/${row.investigationKey}`}>{row.investigationKey}</Link>;
-  if (row.investigationRestricted) return 'restricted';
-  return '—';
+function pairLines(primary, secondary) {
+  return (
+    <Stack space="space.050">
+      <Text>{primary}</Text>
+      <Text size="small" color="color.text.subtle">{secondary}</Text>
+    </Stack>
+  );
+}
+
+function LotDetail({ row, pack, busy, onDownload }) {
+  if (row.partial) {
+    return (
+      <Text>
+        {`You can see ${formatCount(row.visible)} of ${formatCount(row.total)} requests. The hold, the plan, and the evidence pack stay hidden until you can open every request in the lot.`}
+      </Text>
+    );
+  }
+  const money = row.money || {};
+  return (
+    <Stack space="space.100">
+      <Fact label="Under review estimate">{moneyText(money.underReview)}</Fact>
+      <Fact label="Investigation">{investigationNode(row)}</Fact>
+      {Array.isArray(row.needsEvidence) && row.needsEvidence.length > 0 ? (
+        <Text>
+          {`${formatCount(row.needsEvidence.length)} ${row.needsEvidence.length === 1 ? 'unit needs' : 'units need'} evidence: ${row.needsEvidence.map((item) => item.serial).filter(Boolean).join(', ')}.`}
+        </Text>
+      ) : null}
+      {row.canPack ? (
+        <Stack space="space.100">
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Button isDisabled={!!busy} onClick={() => onDownload(row.lotId)}>
+              {`Download evidence pack for ${row.lotId}`}
+            </Button>
+            {busy === row.lotId ? <LoadingLine /> : null}
+          </Inline>
+          {pack.href ? <Link href={pack.href} openNewTab>{shown(pack.filename, 'Open evidence pack')}</Link> : null}
+          {pack.error ? <ErrorMessage>{pack.error}</ErrorMessage> : null}
+        </Stack>
+      ) : null}
+      {!row.canPack && row.status === 'SUSPECTED' && row.investigationRestricted ? (
+        <Text>The evidence pack stays hidden until you can open the investigation.</Text>
+      ) : null}
+    </Stack>
+  );
 }
 
 const App = () => {
@@ -93,6 +185,7 @@ const App = () => {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [packs, setPacks] = useState({});
+  const busyRef = useRef('');
 
   useEffect(() => {
     let live = true;
@@ -101,7 +194,7 @@ const App = () => {
       setLots(result && Array.isArray(result.lots) ? result.lots : []);
     }).catch((err) => {
       if (!live) return;
-      setError(err instanceof Error ? err.message : String(err));
+      setError(plainError(err));
     }).finally(() => {
       if (live) setLoading(false);
     });
@@ -111,6 +204,8 @@ const App = () => {
   }, []);
 
   const download = async (lotId) => {
+    if (busyRef.current) return;
+    busyRef.current = lotId;
     setBusy(lotId);
     setPacks((current) => ({ ...current, [lotId]: {} }));
     try {
@@ -118,90 +213,125 @@ const App = () => {
       if (result && result.ok && result.href) {
         setPacks((current) => ({
           ...current,
-          [lotId]: { href: result.href, filename: result.filename || 'Evidence pack' },
+          [lotId]: { href: result.href, filename: result.filename || 'Open evidence pack' },
         }));
       } else {
-        const message = result && result.error ? result.error : 'The pack was not created.';
+        const message = result && result.error ? shown(result.error, 'The pack was not created.') : 'The pack was not created.';
         setPacks((current) => ({ ...current, [lotId]: { error: message } }));
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setPacks((current) => ({ ...current, [lotId]: { error: message } }));
+      setPacks((current) => ({ ...current, [lotId]: { error: plainError(err) } }));
     } finally {
+      busyRef.current = '';
       setBusy('');
     }
   };
 
-  const rows = lots.map((row) => {
-    if (row.partial) {
-      return {
-        key: row.lotId,
-        cells: [
-          { key: 'lot', content: row.lotId },
-          { key: 'product', content: '—' },
-          { key: 'supplier', content: '—' },
-          { key: 'component', content: '—' },
-          { key: 'status', content: '—' },
-          { key: 'units', content: `Partial view: ${row.visible} of ${row.total}` },
-          { key: 'multiple', content: '—' },
-          { key: 'investigation', content: '—' },
-          { key: 'hold', content: '—' },
-          { key: 'safety', content: '—' },
-          { key: 'plan', content: '—' },
-          { key: 'money', content: '—' },
-          { key: 'pack', content: '—' },
-        ],
-      };
-    }
-    const pack = packs[row.lotId] || {};
-    return {
-      key: row.lotId,
-      cells: [
-        { key: 'lot', content: row.lotId },
-        { key: 'product', content: textOrDash(row.product) },
-        { key: 'supplier', content: textOrDash(row.supplier) },
-        { key: 'component', content: textOrDash(row.componentLot) },
+  const rows = lots.flatMap((row) => {
+    const main = row.partial
+      ? [
+        { key: 'lot', content: <Text weight="medium">{shown(row.lotId, 'Lot')}</Text> },
+        { key: 'status', content: <Lozenge appearance="default">Partial view</Lozenge> },
+        { key: 'units', content: `${formatCount(row.visible)} of ${formatCount(row.total)}` },
+        { key: 'estimates', content: '—' },
+        { key: 'source', content: '—' },
+        { key: 'hold', content: '—' },
+      ]
+      : [
+        {
+          key: 'lot',
+          content: (
+            <Stack space="space.050">
+              <Text weight="medium">{shown(row.lotId, 'Lot')}</Text>
+              <Text size="small" color="color.text.subtle">{shown(row.product, 'Product not recorded')}</Text>
+              <Text size="small">{shown(row.plan, 'No plan')}</Text>
+            </Stack>
+          ),
+        },
         {
           key: 'status',
-          content: <Lozenge appearance={statusAppearance(row.status)}>{statusText(row.status)}</Lozenge>,
+          content: <Lozenge appearance={signalAppearance(row.status)}>{signalLabel(row.status)}</Lozenge>,
         },
-        { key: 'units', content: `${row.unitsCounted} of ${row.shippedUnits}` },
-        { key: 'multiple', content: times(row.multiplier) },
-        { key: 'investigation', content: investigationCell(row) },
-        { key: 'hold', content: textOrDash(row.containment) },
-        { key: 'safety', content: textOrDash(row.safety) },
-        { key: 'plan', content: textOrDash(row.plan) },
-        { key: 'money', content: moneyLine(row) },
         {
-          key: 'pack',
-          content: row.canPack ? (
+          key: 'units',
+          content: (
             <Stack space="space.050">
-              <Button isDisabled={busy === row.lotId} onClick={() => download(row.lotId)}>
-                {`Download evidence pack for ${row.lotId}`}
-              </Button>
-              {pack.href ? <Link href={pack.href} openNewTab>{pack.filename}</Link> : null}
-              {pack.error ? <ErrorMessage>{pack.error}</ErrorMessage> : null}
+              <Text>{`${formatCount(row.unitsCounted)} of ${formatCount(row.shippedUnits)}`}</Text>
+              <Text size="small" color="color.text.subtle">
+                {formatTimes(row.multiplier) ? `${formatTimes(row.multiplier)} expected` : 'No rate yet'}
+              </Text>
             </Stack>
-          ) : '—',
+          ),
         },
-      ],
-    };
+        { key: 'estimates', content: estimateLines(row.money) },
+        {
+          key: 'source',
+          content: pairLines(shown(row.supplier, 'No supplier'), `Component ${shown(row.componentLot, 'not recorded')}`),
+        },
+        {
+          key: 'hold',
+          content: pairLines(shown(row.containment, 'No hold'), `Safety ${shown(row.safety, 'Not assessed')}`),
+        },
+      ];
+    return [
+      {
+        key: row.lotId,
+        isHighlighted: !row.partial && row.status === 'SUSPECTED',
+        cells: main,
+      },
+      {
+        key: `${row.lotId}-detail`,
+        cells: [{
+          key: 'detail',
+          colSpan: 6,
+          content: (
+            <LotDetail
+              row={row}
+              pack={packs[row.lotId] || {}}
+              busy={busy}
+              onDownload={download}
+            />
+          ),
+        }],
+      },
+    ];
   });
 
   const showEmpty = !loading && !error && lots.length === 0;
 
   return (
-    <Stack space="space.200">
-      <Heading as="h1">Lots</Heading>
-      <Text>A suspected lot is not a confirmed defect.</Text>
-      {error ? <ErrorMessage>{error}</ErrorMessage> : null}
-      <DynamicTable
-        label="Lots"
-        isLoading={loading}
-        head={{ cells: HEAD }}
-        rows={rows}
-        emptyView={showEmpty ? <EmptyLots /> : undefined}
-      />
+    <Stack space="space.300">
+      <Stack space="space.100">
+        <Text>A suspected lot is not a confirmed defect.</Text>
+        {loading ? <LoadingLine /> : null}
+        {error ? (
+          <SectionMessage appearance="error" title="Couldn't load lots">
+            <Text>{error}</Text>
+          </SectionMessage>
+        ) : null}
+      </Stack>
+      <Box xcss={card}>
+        <Stack space="space.100">
+          <Heading as="h2" size="small">Current lots</Heading>
+          <DynamicTable
+            label="Lots"
+            isLoading={loading}
+            loadingSpinnerSize="small"
+            isFixedSize
+            head={HEAD}
+            rows={rows}
+            emptyView={showEmpty ? (
+              <EmptyState
+                header="No lots yet"
+                headingLevel={3}
+                width="narrow"
+                description="Load lots from setup. Import a lot file, or start a demo run, and this table fills in."
+                primaryAction={<OpenSetup />}
+              />
+            ) : undefined}
+          />
+        </Stack>
+      </Box>
     </Stack>
   );
 };
