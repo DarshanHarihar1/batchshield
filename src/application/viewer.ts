@@ -683,7 +683,8 @@ function whoSet(policy: Policy | undefined, stored: { setBy: string; setByName?:
   if (!stored) return '';
   if (stored.setByName) return stored.setByName;
   const role = actorLabel(policy, stored.setBy);
-  return role ? `the ${role}` : '';
+  // A list of roles reads badly; fall back to the date alone.
+  return role && !role.includes(' and ') ? `the ${role}` : '';
 }
 
 function safetyOf(

@@ -5,7 +5,7 @@ import { RMA_REQUEST_TYPE_NAME, pickRequestIssueType } from '../application/demo
 import type { PermissionGrant } from '../application/provision';
 import type { RequestTypeInfo } from '../application/readiness';
 import type { SavedFilter } from '../application/signal-filter';
-import { INTAKE_FORM_NAME } from '../setup/intake-form';
+import { isIntakeFormName } from '../setup/intake-form';
 // @ts-ignore -- plain JS module
 import { formsCall } from '../forms.js';
 
@@ -334,7 +334,7 @@ export async function intakeFormCovers(projectKey: string, requestTypeId: string
   const list = await formsCall('GET', route`/forms/project/${projectKey}/form`);
   if (!list || !ok(list.status)) return false;
   const templates = templatesFrom(list.body);
-  const match = templates.find((template) => formName(template) === INTAKE_FORM_NAME);
+  const match = templates.find((template) => isIntakeFormName(formName(template)));
   if (!match) return false;
   const publish = isRecord(match) ? match.publish : undefined;
   if (publishCovers(publish, requestTypeId)) return true;
