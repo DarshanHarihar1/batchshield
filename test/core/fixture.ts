@@ -1,5 +1,10 @@
 // Shared demo-seed fixture. Used by seed.test.ts and plans.seed.test.ts.
 import {
+  DEMO_CONFIRMATIONS,
+  DEMO_REQUESTS,
+  demoConfirmationSource,
+} from '../../src/application/demo-seed';
+import {
   buildUnits,
   computeSignal,
   decideUnit,
@@ -81,16 +86,17 @@ export const raw = (n: number, days: number, f: Record<string, unknown>): RawTic
 });
 
 export const S = (s: string) => `VH3-B2609-${s}`;
-export const RAWS: RawTicket[] = [
-  raw(1, -19, { cf_s: S('00412'), cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' }, cf_i: { value: 'Yes' } }),
-  raw(2, -14, { cf_s: S('00415'), cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' }, cf_i: { value: 'Yes' } }),
-  raw(3, -9, { cf_s: S('00417'), cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' }, cf_i: { value: 'Yes' } }),
-  raw(4, -4, { cf_s: S('00418'), cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' }, cf_i: { value: 'Unknown' } }),
-  raw(5, 0, { cf_s: S('00421'), cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' }, cf_i: { value: 'No' } }),
-  raw(6, -2, { cf_s: `  ${S('00412').toLowerCase()} `, cf_b: 'b26-09', cf_f: { value: 'E-RLY-07' } }), // duplicate of unit 1
-  raw(7, -7, { cf_s: 'VH3-B2511-01133', cf_b: 'B25-11', cf_f: { value: 'E-RLY-07' } }),
-  raw(8, -1, { cf_b: 'B26-09', cf_f: { value: 'E-RLY-07' } }), // batch only, no serial
-];
+
+function demoFields(spec: (typeof DEMO_REQUESTS)[number]): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  if (spec.serial !== undefined) fields.cf_s = spec.serial;
+  if (spec.batch !== undefined) fields.cf_b = spec.batch;
+  if (spec.faultCode !== undefined) fields.cf_f = { value: spec.faultCode };
+  if (spec.installer !== undefined) fields.cf_i = { value: spec.installer };
+  return fields;
+}
+
+export const RAWS: RawTicket[] = DEMO_REQUESTS.map((spec) => raw(spec.n, spec.dayOffset, demoFields(spec)));
 
 export const normalize = (r: RawTicket): NormalizedTicket => {
   const res = normalizeIntake(r, mapping);
@@ -105,7 +111,7 @@ export const confirm = (issue: number, key: EvidenceKey, value: string | boolean
   value,
   issueId: String(20000 + issue),
   ticketKey: `RMA-${issue}`,
-  source: key === 'FAULT_CODE' ? 'DEVICE_LOG' : 'AGENT_CONFIRMED',
+  source: demoConfirmationSource(key),
   sourceVersion: 'v1',
   observedAt: T,
   confirmed: true,
@@ -120,15 +126,7 @@ export const allConfirmed = (issue: number, serial: string, installer: boolean |
   confirm(issue, 'PHYSICAL_DAMAGE', false),
   confirm(issue, 'REPLACEMENT_SHIPPED', false),
 ];
-export const CONFIRMATIONS: EvidenceItem[] = [
-  ...allConfirmed(1, S('00412'), true),
-  ...allConfirmed(2, S('00415'), true),
-  ...allConfirmed(3, S('00417'), true),
-  ...allConfirmed(4, S('00418'), null), // "an electrician put it in"
-  ...allConfirmed(5, S('00421'), false), // installer not certified, confirmed
-  confirm(7, 'SERIAL', 'VH3-B2511-01133'),
-  confirm(7, 'FAULT_CODE', 'E-RLY-07'),
-];
+export const CONFIRMATIONS: EvidenceItem[] = DEMO_CONFIRMATIONS.map((row) => confirm(row.n, row.key, row.value));
 
 export const run = (raws: RawTicket[], extra: EvidenceItem[], now = T) => {
   const { units, unresolved } = buildUnits(raws.map(normalize), extra, LOTS, INSTALL);

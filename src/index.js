@@ -3,7 +3,11 @@ import Resolver from '@forge/resolver';
 import { validateLots } from './core/index';
 import { findFieldIdsByName, getFieldOptions, searchIssueIds } from './adapters/jira';
 import {
+  getActivePolicy,
   getConfig,
+  getDemoRun,
+  getInvestigation,
+  listCurrentLots,
   listTickets,
   putLot,
   putPolicy,
@@ -12,16 +16,33 @@ import {
 import { approve, continueExecution } from './application/approve';
 import { detectConfig, missingBsFields } from './application/config';
 import { confirmEvidence } from './application/confirm';
+import { advanceDemoRun, cleanupDemoRun, issueIsDemo } from './application/demo-run';
 import { recordOutcome } from './application/outcome';
 import { buildDemoSeed } from './application/demo-seed';
+import { importLots } from './application/lots-import';
+import { savePolicy } from './application/policy-edit';
 import { ingestTicket } from './application/ingest-ticket';
+import { loadReadiness } from './application/readiness';
 import { recompute } from './application/recompute';
+import { ensureSignalFilter } from './application/signal-filter';
+import { listUnresolved } from './application/unresolved';
 import { panelView } from './application/viewer';
 import { intakeDeps } from './triggers';
 import { provisionIntakeForm } from './setup/intake-form';
-import { buildDeps } from './wiring';
+import { buildDemoDeps, buildDeps, readinessDeps, signalFilterDeps } from './wiring';
 
 const resolver = new Resolver();
+
+// Setup actions share this resolver with the issue panel. Forge signs the calling module's key,
+// so a panel user cannot reach them; the setup page itself is shown to Jira admins only.
+function setupOnly(name, handler) {
+  resolver.define(name, (request) => {
+    if (!request.context || request.context.moduleKey !== 'bs-setup') {
+      throw new Error('Only available on the BatchShield setup page.');
+    }
+    return handler(request);
+  });
+}
 
 function accountIdFrom(context) {
   return context && typeof context.accountId === 'string' ? context.accountId : '';
@@ -42,7 +63,9 @@ function payloadOf(payload) {
 resolver.define('bsPanel', async ({ context }) => {
   const issueId = issueIdFrom(context);
   if (!issueId) throw new Error('no issue');
-  return panelView(issueId, accountIdFrom(context), buildDeps());
+  const view = await panelView(issueId, accountIdFrom(context), buildDeps());
+  const demo = await issueIsDemo(issueId, { getDemoRun, getInvestigation });
+  return demo ? { ...view, demo: true } : view;
 });
 
 resolver.define('bsConfirm', async ({ payload, context }) => {
@@ -87,7 +110,7 @@ resolver.define('bsContinue', async ({ payload, context }) => {
 });
 
 // Creates the customer intake form on the RMA request type (picks the request type named like "return"/"RMA").
-resolver.define('bsProvisionIntake', async ({ payload }) => {
+setupOnly('bsProvisionIntake', async ({ payload }) => {
   const body = payloadOf(payload);
   const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
   const config = await getConfig();
@@ -100,7 +123,7 @@ resolver.define('bsProvisionIntake', async ({ payload }) => {
   return { requestType: { id: pick.id, name: pick.name }, ...result };
 });
 
-resolver.define('bsConfigure', async ({ payload }) => {
+setupOnly('bsConfigure', async ({ payload }) => {
   const body = payloadOf(payload);
   const rawKey = typeof body.projectKey === 'string' ? body.projectKey.trim() : '';
   const projectKey = rawKey || 'RMA';
@@ -117,10 +140,73 @@ resolver.define('bsConfigure', async ({ payload }) => {
   const rawInv = typeof body.investigationProjectKey === 'string' ? body.investigationProjectKey.trim() : '';
   config.investigationProjectKey = rawInv || 'BSI';
   await setConfig(config);
-  return { config, missingFields: missingBsFields(config.mapping) };
+  const invKey = config.investigationProjectKey || 'BSI';
+  let filter;
+  let filterError = '';
+  try {
+    filter = await ensureSignalFilter(invKey, signalFilterDeps);
+  } catch (error) {
+    filterError = error instanceof Error ? error.message : String(error);
+  }
+  return {
+    config,
+    missingFields: missingBsFields(config.mapping),
+    ...(filter ? { filter } : {}),
+    ...(filterError ? { filterError } : {}),
+  };
 });
 
-resolver.define('bsLoadDemoLots', async ({ context }) => {
+const DEMO_BUDGET_MS = 20_000;
+
+setupOnly('bsReadiness', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
+  const givenInv = typeof body.investigationProjectKey === 'string' ? body.investigationProjectKey.trim() : '';
+  const config = await getConfig();
+  const investigationProjectKey = givenInv || (config && config.investigationProjectKey) || 'BSI';
+  return loadReadiness(projectKey, investigationProjectKey, accountIdFrom(context), readinessDeps());
+});
+
+setupOnly('bsDemoRun', async ({ payload, context }) => {
+  const started = Date.now();
+  const body = payloadOf(payload);
+  const projectKey = (typeof body.projectKey === 'string' && body.projectKey.trim()) || 'RMA';
+  return advanceDemoRun({
+    accountId: accountIdFrom(context),
+    projectKey,
+    deadlineMs: started + DEMO_BUDGET_MS,
+  }, buildDemoDeps());
+});
+
+setupOnly('bsDemoCleanup', async () => {
+  const started = Date.now();
+  return cleanupDemoRun({ deadlineMs: started + DEMO_BUDGET_MS }, buildDemoDeps());
+});
+
+setupOnly('bsImportLots', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const csv = typeof body.csv === 'string' ? body.csv : '';
+  const accountId = accountIdFrom(context);
+  if (!accountId) return { ok: false, errors: ['no account id'] };
+  return importLots(csv, accountId, new Date().toISOString(), { putLot, listCurrentLots });
+});
+
+setupOnly('bsSavePolicy', async ({ payload }) => {
+  const body = payloadOf(payload);
+  const text = (value) => (typeof value === 'string' ? value : '');
+  return savePolicy({
+    approverAccountId: text(body.approverAccountId),
+    investigationOwnerAccountId: text(body.investigationOwnerAccountId),
+    safetyReviewerAccountId: text(body.safetyReviewerAccountId),
+    sopTitle: text(body.sopTitle),
+    revision: text(body.revision),
+    reviewDueAt: text(body.reviewDueAt),
+  }, { listCurrentLots, getActivePolicy, putPolicy });
+});
+
+setupOnly('bsUnresolved', async () => listUnresolved(buildDeps()));
+
+setupOnly('bsLoadDemoLots', async ({ context }) => {
   const accountId = accountIdFrom(context);
   if (!accountId) throw new Error('no account id');
   const { lots, policy } = buildDemoSeed(new Date().toISOString(), accountId);
@@ -131,7 +217,7 @@ resolver.define('bsLoadDemoLots', async ({ context }) => {
   return { lots, policy };
 });
 
-resolver.define('bsReingest', async () => {
+setupOnly('bsReingest', async () => {
   const started = Date.now();
   const config = await getConfig();
   const counts = { STORED: 0, UNCHANGED: 0, REJECTED: 0, NOT_FOUND: 0 };
@@ -152,7 +238,7 @@ resolver.define('bsReingest', async () => {
   return { counts, total: ids.length, investigations: snap.investigations.length };
 });
 
-resolver.define('bsState', async () => {
+setupOnly('bsState', async () => {
   const records = await listTickets();
   const now = Date.now();
   const snap = await recompute(buildDeps(), { nowMs: now, runAutomatic: true, deadlineMs: now + 15_000 });

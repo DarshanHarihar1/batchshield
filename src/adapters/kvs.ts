@@ -9,6 +9,7 @@ import type {
   Proposal,
 } from '../core/index';
 import type { BsConfig } from '../application/config';
+import type { DemoRunRecord } from '../application/demo-run';
 import type { TicketRecord } from '../application/ingest-ticket';
 
 // Every app key starts with this. Bump the version segment if the shape changes.
@@ -141,6 +142,39 @@ export async function putApproval(approval: Approval): Promise<void> {
 export async function putOutcome(record: OutcomeRecord): Promise<void> {
   const key = storageKey(`outcome:${record.investigationId}:${record.unitId}:${record.recordedAt}`);
   await kvs.set(key, record);
+}
+
+export async function getDemoRun(): Promise<DemoRunRecord | undefined> {
+  return kvs.get<DemoRunRecord>(storageKey('demo-run'));
+}
+
+export async function putDemoRun(record: DemoRunRecord): Promise<void> {
+  await kvs.set(storageKey('demo-run'), record);
+}
+
+export async function deleteTicket(issueId: string): Promise<void> {
+  await kvs.delete(storageKey(`ticket:${issueId}`));
+}
+
+export async function deleteEvidence(evidenceId: string): Promise<void> {
+  await kvs.delete(storageKey(`evidence:${evidenceId}`));
+}
+
+export async function deleteEvidenceForIssues(issueIds: string[]): Promise<void> {
+  const wanted = new Set(issueIds);
+  const rows = await listExtraEvidence();
+  for (const item of rows) {
+    if (wanted.has(item.issueId)) await deleteEvidence(item.evidenceId);
+  }
+}
+
+export async function deleteInvestigationRecord(id: string): Promise<void> {
+  const stored = await getInvestigation(id);
+  if (stored) {
+    const open = await getOpenInvestigationId(stored.lotId);
+    if (open === id) await kvs.delete(storageKey(`investigation-by-lot:${stored.lotId}`));
+  }
+  await kvs.delete(storageKey(`investigation:${id}`));
 }
 
 export async function listOutcomes(investigationId: string): Promise<OutcomeRecord[]> {

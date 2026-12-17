@@ -3,8 +3,10 @@ import type {
   EvidenceItem,
   Investigation,
   LedgerEntry,
+  Lot,
   OutcomeRecord,
   PlannedAction,
+  Policy,
   Proposal,
 } from '../src/core/index';
 import {
@@ -18,12 +20,23 @@ import {
   policy,
 } from './core/fixture';
 import type { BsConfig } from '../src/application/config';
+import type { DemoRunDeps, DemoRunRecord } from '../src/application/demo-run';
 import type { AppDeps } from '../src/application/deps';
-import type { TicketRecord } from '../src/application/ingest-ticket';
+import { ingestTicket, type TicketRecord } from '../src/application/ingest-ticket';
 
 export const LOT_ID = 'B26-09';
 
 type Issue = { id: string; key: string; projectKey: string; body: string };
+export type CustomerRequest = {
+  id: string;
+  key: string;
+  projectKey: string;
+  summary: string;
+  description: string;
+  labels: string[];
+  fields: Record<string, unknown>;
+  created: string;
+};
 export type HarnessComment = { id: string; issueId: string; body: string; plain: boolean };
 type Link = { id: string; inwardId: string; outwardId: string };
 
@@ -48,15 +61,26 @@ function copyProposal(proposal: Proposal): Proposal {
   };
 }
 
-export function harness() {
+export function harness(options?: { seeded?: boolean }) {
+  const seeded = options?.seeded !== false;
   let now = Date.parse(T);
   let seq = 0;
-  const tickets = new Map<string, TicketRecord>(RAWS.map((raw) => {
-    const ticket = normalize(raw);
-    const record: TicketRecord = { ticket, descriptionDigest: raw.issueId, ingestedAt: T };
-    return [ticket.issueId, record];
-  }));
-  const evidence: EvidenceItem[] = CONFIRMATIONS.map((item) => ({ ...item, supersedes: [...item.supersedes] }));
+  const tickets = new Map<string, TicketRecord>();
+  if (seeded) {
+    for (const raw of RAWS) {
+      const ticket = normalize(raw);
+      tickets.set(ticket.issueId, { ticket, descriptionDigest: raw.issueId, ingestedAt: T });
+    }
+  }
+  const evidence: EvidenceItem[] = seeded
+    ? CONFIRMATIONS.map((item) => ({ ...item, supersedes: [...item.supersedes] }))
+    : [];
+  const lots = new Map<string, Lot>();
+  if (seeded) {
+    for (const item of LOTS) lots.set(item.lotId, { ...item, countRule: { ...item.countRule } });
+  }
+  const policies = new Map<string, Policy>();
+  if (seeded) policies.set(policy.componentFamily, policy);
   const investigations = new Map<string, Investigation>();
   const openByLot = new Map<string, string>();
   const proposals = new Map<string, Proposal>();
@@ -65,6 +89,9 @@ export function harness() {
   const outcomes = new Map<string, OutcomeRecord>();
   const locks = new Map<string, { owner: string; expiresAt: number }>();
   const issues: Issue[] = [];
+  const customers: CustomerRequest[] = [];
+  const deleted: { as: 'app' | 'user'; issueId: string }[] = [];
+  let demoRun: DemoRunRecord | undefined;
   const comments: HarnessComment[] = [];
   const links: Link[] = [];
   const hidden = new Set<string>();
@@ -98,8 +125,8 @@ export function harness() {
     putEvidence: async (item) => {
       evidence.push({ ...item, supersedes: [...item.supersedes] });
     },
-    listCurrentLots: async () => LOTS.map((lot) => ({ ...lot, countRule: { ...lot.countRule } })),
-    getActivePolicy: async (family) => (family === policy.componentFamily ? policy : undefined),
+    listCurrentLots: async () => [...lots.values()].map((lot) => ({ ...lot, countRule: { ...lot.countRule } })),
+    getActivePolicy: async (family) => policies.get(family),
     getInvestigation: async (id) => {
       const stored = investigations.get(id);
       return stored ? copyInvestigation(stored) : undefined;
@@ -187,8 +214,99 @@ export function harness() {
     },
   };
 
+  const demo: DemoRunDeps = {
+    ...deps,
+    putLot: async (lot) => {
+      lots.set(lot.lotId, { ...lot, countRule: { ...lot.countRule } });
+    },
+    putPolicy: async (next) => {
+      policies.set(next.componentFamily, next);
+    },
+    setConfig: async (next) => {
+      Object.assign(config, next);
+    },
+    getDemoRun: async () => (demoRun ? structuredClone(demoRun) : undefined),
+    putDemoRun: async (record) => {
+      demoRun = structuredClone(record);
+    },
+    deleteTicket: async (issueId) => {
+      tickets.delete(issueId);
+    },
+    deleteEvidenceForIssues: async (issueIds) => {
+      const wanted = new Set(issueIds);
+      for (let i = evidence.length - 1; i >= 0; i--) {
+        const item = evidence[i];
+        if (item && wanted.has(item.issueId)) evidence.splice(i, 1);
+      }
+    },
+    deleteInvestigation: async (id) => {
+      const stored = investigations.get(id);
+      if (stored && openByLot.get(stored.lotId) === id) openByLot.delete(stored.lotId);
+      investigations.delete(id);
+    },
+    createCustomerRequest: async (draft) => {
+      seq += 1;
+      const request: CustomerRequest = {
+        id: `req-${seq}`,
+        key: `${draft.projectKey}-${seq}`,
+        projectKey: draft.projectKey,
+        summary: draft.summary,
+        description: draft.description,
+        labels: [...draft.labels],
+        fields: { ...draft.fields },
+        created: new Date(now).toISOString(),
+      };
+      customers.push(request);
+      return { id: request.id, key: request.key };
+    },
+    findDemoRequest: async (projectKey, _runId, marker) => {
+      const found = customers.find((request) => request.projectKey === projectKey && request.description.includes(marker));
+      return found ? { id: found.id, key: found.key } : undefined;
+    },
+    deleteIssue: async (as, issueId) => {
+      deleted.push({ as, issueId });
+      const customerAt = customers.findIndex((request) => request.id === issueId);
+      if (customerAt >= 0) customers.splice(customerAt, 1);
+      const issueAt = issues.findIndex((issue) => issue.id === issueId);
+      if (issueAt >= 0) issues.splice(issueAt, 1);
+    },
+    ingest: async (issueId) => {
+      const current = await deps.getConfig();
+      if (!current) return { outcome: 'REJECTED', reason: 'NO_CONFIG' };
+      const projectId = current.mapping.projectIds[0] ?? '';
+      return ingestTicket(issueId, {
+        config: current,
+        readIssue: async (id) => {
+          const found = customers.find((request) => request.id === id);
+          if (!found) return null;
+          return {
+            id: found.id,
+            key: found.key,
+            fields: {
+              summary: found.summary,
+              description: found.description,
+              created: found.created,
+              project: { id: projectId, key: found.projectKey },
+              ...found.fields,
+            },
+          };
+        },
+        getTicket: (id) => deps.getTicket(id),
+        putTicket: async (record) => {
+          tickets.set(record.ticket.issueId, record);
+        },
+        gapFill: async () => ({ ok: true, facts: { serial: null, batch: null, faultCode: null } }),
+        now: () => new Date(now).toISOString(),
+      });
+    },
+    serviceDesk: async () => ({ serviceDeskId: '1', requestTypeId: '42' }),
+  };
+
   return {
     deps,
+    demo,
+    customers,
+    deleted,
     issues,
     comments,
     links,
@@ -203,6 +321,13 @@ export function harness() {
     },
     setAfterWrite(fn: (action: PlannedAction) => void) {
       afterWrite = fn;
+    },
+    putTicket: async (record: TicketRecord) => {
+      tickets.set(record.ticket.issueId, record);
+    },
+    putInvestigation: async (inv: Investigation) => {
+      investigations.set(inv.investigationId, copyInvestigation(inv));
+      if (inv.status === 'OPEN') openByLot.set(inv.lotId, inv.investigationId);
     },
     async lot() {
       const stored = [...investigations.values()].find((inv) => inv.lotId === LOT_ID);

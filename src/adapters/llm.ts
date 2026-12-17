@@ -108,6 +108,28 @@ function validateFacts(raw: Record<string, unknown>, faultCodes: FaultCodeOption
   return { serial, batch, faultCode };
 }
 
+/** One short call. A timeout or any failure means the model is not reachable. */
+export async function pingLlm(timeoutMs = 2500): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      chat({
+        model: 'claude-haiku-5-5',
+        max_completion_tokens: 1,
+        messages: [{ role: 'user', content: 'ok' }],
+      }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function gapFill(
   text: { summary?: string; description?: string } | null | undefined,
   faultCodes: FaultCodeOption[],

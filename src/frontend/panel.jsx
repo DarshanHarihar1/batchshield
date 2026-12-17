@@ -4,6 +4,7 @@ import ForgeReconciler, {
   DynamicTable,
   Form,
   Heading,
+  Inline,
   Label,
   Lozenge,
   Modal,
@@ -306,7 +307,10 @@ const App = () => {
 
   return (
     <Stack space="space.200">
-      <Heading as="h2">BatchShield</Heading>
+      <Inline space="space.100" alignBlock="center">
+        <Heading as="h2">BatchShield</Heading>
+        {view && view.demo ? <Text>Demo data</Text> : null}
+      </Inline>
       {view && view.state === 'INVESTIGATION' ? (
         <Text>{`BatchShield · Last checked ${view.lastCheckedAt}`}</Text>
       ) : (

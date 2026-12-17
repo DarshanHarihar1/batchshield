@@ -2,16 +2,82 @@ import {
   EVIDENCE_KEYS,
   hashId,
   validateLots,
+  type EvidenceKey,
+  type EvidenceSource,
   type Lot,
   type Policy,
 } from '../core/index';
 
 const DAY_MS = 86_400_000;
 
+export const DEMO_SIGNAL_LOT = 'B26-09';
+export const RMA_REQUEST_TYPE_NAME = 'Return Merchandise Authorization';
+
 function shift(iso: string, days: number): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) throw new Error('bad clock');
   return new Date(ms + days * DAY_MS).toISOString();
+}
+
+/** Reported-at for a demo request. Offsets match the shared demo rows. */
+export function demoDate(nowIso: string, dayOffset: number): string {
+  return shift(nowIso, dayOffset);
+}
+
+export type DemoRequest = {
+  n: number;
+  dayOffset: number;
+  serial?: string;
+  batch?: string;
+  faultCode?: string;
+  installer?: 'Yes' | 'No' | 'Unknown';
+};
+
+/** The eight demo requests. Request 6 repeats 00412 with different case and spacing. Request 8 has no serial. */
+export const DEMO_REQUESTS: DemoRequest[] = [
+  { n: 1, dayOffset: -19, serial: 'VH3-B2609-00412', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
+  { n: 2, dayOffset: -14, serial: 'VH3-B2609-00415', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
+  { n: 3, dayOffset: -9, serial: 'VH3-B2609-00417', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
+  { n: 4, dayOffset: -4, serial: 'VH3-B2609-00418', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Unknown' },
+  { n: 5, dayOffset: 0, serial: 'VH3-B2609-00421', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'No' },
+  { n: 6, dayOffset: -2, serial: '  vh3-b2609-00412 ', batch: 'b26-09', faultCode: 'E-RLY-07' },
+  { n: 7, dayOffset: -7, serial: 'VH3-B2511-01133', batch: 'B25-11', faultCode: 'E-RLY-07' },
+  { n: 8, dayOffset: -1, batch: 'B26-09', faultCode: 'E-RLY-07' },
+];
+
+export type DemoConfirmation = {
+  n: number;
+  key: EvidenceKey;
+  value: string | boolean;
+};
+
+function confirmed(n: number, serial: string, installer: boolean | null): DemoConfirmation[] {
+  const rows: DemoConfirmation[] = [
+    { n, key: 'SERIAL', value: serial },
+    { n, key: 'FAULT_CODE', value: 'E-RLY-07' },
+  ];
+  if (installer !== null) rows.push({ n, key: 'INSTALLER_CERTIFIED', value: installer });
+  rows.push({ n, key: 'PHYSICAL_DAMAGE', value: false }, { n, key: 'REPLACEMENT_SHIPPED', value: false });
+  return rows;
+}
+
+/** Agent confirmations that make the B26-09 proposal $3,330. Fault codes are device-log evidence. */
+export const DEMO_CONFIRMATIONS: DemoConfirmation[] = [
+  ...confirmed(1, 'VH3-B2609-00412', true),
+  ...confirmed(2, 'VH3-B2609-00415', true),
+  ...confirmed(3, 'VH3-B2609-00417', true),
+  ...confirmed(4, 'VH3-B2609-00418', null),
+  ...confirmed(5, 'VH3-B2609-00421', false),
+  { n: 7, key: 'SERIAL', value: 'VH3-B2511-01133' },
+  { n: 7, key: 'FAULT_CODE', value: 'E-RLY-07' },
+];
+
+export function demoConfirmationSource(key: EvidenceKey): EvidenceSource {
+  return key === 'FAULT_CODE' ? 'DEVICE_LOG' : 'AGENT_CONFIRMED';
+}
+
+export function demoMarker(runId: string, n: number): string {
+  return `[BS-DEMO:${runId}:${n}]`;
 }
 
 function lot(now: string, accountId: string, over: Partial<Lot>): Lot {
