@@ -128,7 +128,8 @@ function requestTypeFrom(value: Record<string, unknown>): RequestTypeInfo | unde
   const id = idOf(value.id);
   const name = typeof value.name === 'string' ? value.name : '';
   if (!id || !name) return undefined;
-  return { id, name, groupIds: groupIdsOf(value) };
+  const portalId = idOf(value.portalId);
+  return portalId ? { id, name, groupIds: groupIdsOf(value), portalId } : { id, name, groupIds: groupIdsOf(value) };
 }
 
 function groupsPresent(value: Record<string, unknown>): boolean {
@@ -190,7 +191,8 @@ export async function serviceDeskForDemo(
   if (!desk.serviceDesk || !desk.serviceDeskId) return { error: `${projectKey} is not a service desk` };
   const match = desk.requestTypes.find((type) => type.name === RMA_REQUEST_TYPE_NAME);
   if (!match) return { error: `Request type ${RMA_REQUEST_TYPE_NAME} was not found` };
-  return { serviceDeskId: desk.serviceDeskId, requestTypeId: match.id };
+  // Portal URLs use the portal id, which can differ from the service desk id.
+  return { serviceDeskId: match.portalId ?? desk.serviceDeskId, requestTypeId: match.id };
 }
 
 function screenIdsOf(body: unknown): string[] {
