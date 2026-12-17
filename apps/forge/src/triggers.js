@@ -1,6 +1,6 @@
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
-import { briefWording, gapFill } from './llm.js';
+import { probe } from './probe';
 
 // ponytail: spike constant; the real setup stores the investigation project key in config.
 export const INV_PROJECT = 'BSI';
@@ -280,9 +280,8 @@ export async function onIssueEvent(event, context) {
     if (!formsOk) formsLog.formsBody = formsResult.body;
     console.log(JSON.stringify(formsLog));
 
-    if (event.eventType === 'avi:jira:created:issue') {
-      await runCreatedSpikes(key, issueOk ? issueResult.body : null);
-    }
+    // ponytail: S3/S8 spikes retired (day 3); core-bundle probe until ingest lands.
+    console.log(JSON.stringify({ coreProbe: probe(), key }));
   } catch (error) {
     console.log(JSON.stringify({
       eventType: event && event.eventType,

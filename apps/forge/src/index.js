@@ -3,6 +3,7 @@ import Resolver from '@forge/resolver';
 import { kvs } from '@forge/kvs';
 import { createS7Form, inspectForms } from './forms.js';
 import { INV_PROJECT } from './triggers.js';
+import { probe } from './probe';
 import { runLockTest } from './lock.js';
 
 const resolver = new Resolver();
@@ -23,6 +24,8 @@ resolver.define('runLockTest', async () => {
 resolver.define('s7Inspect', async () => inspectForms());
 
 resolver.define('s7Create', async () => createS7Form());
+
+resolver.define('coreProbe', async () => ({ core: probe() }));
 
 function parseBody(text) {
   if (!text) return null;
