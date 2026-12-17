@@ -1,0 +1,67 @@
+# BatchShield
+
+BatchShield is a Forge app for Jira Service Management. It watches hardware return (RMA) requests, spots when one manufacturing lot is coming back far more often than its baseline, and opens a restricted investigation with a linked product-safety review. For each returned unit it shows which repair route the evidence supports (field repair kit, replacement, or more evidence needed) and why. Nothing is routed until a named approver approves the plan.
+
+A suspected lot signal is not a confirmed defect. BatchShield says so everywhere it reports one.
+
+## What it does
+
+- **Reads every RMA request** as it is created or edited: serial, batch, fault code, and the evidence fields. When a customer writes the serial only in the description, BatchShield extracts it and marks it unconfirmed.
+- **Resolves each unit to its lot** by serial range or batch number, and merges duplicate requests for the same unit.
+- **Detects a lot signal** when a lot's count of a fault crosses its baseline rate for the window (for example, 5 units against 0.6 expected).
+- **Opens an investigation and a safety review** in a restricted project, links them to the requests, and keeps them up to date hourly.
+- **Decides each unit** from confirmed evidence against the active policy: eligible for field repair, excluded (for example, physical damage), or needs evidence. Shows the rule and the source of each piece of evidence.
+- **Builds a routing plan with money**: proposed, applied, under review, and confirmed after repair. An approver approves it in the panel. A plan that changes after approval shows what changed.
+- **Rovo agent** (`BatchShield`): explains units, drafts the customer evidence request as an internal comment, writes the safety brief, and lists suspected lots. It acts as the signed-in user and never posts the same thing twice.
+- **MCP tools**: the same four actions are available to Rovo Studio agents and to external MCP clients such as Claude or Cursor. See [SKILL.md](SKILL.md).
+
+## Permissions
+
+- The issue panel shows only what the viewer can see. A user who cannot open every ticket in a lot sees "Partial view: N of M" and cannot approve.
+- Investigation and safety issues live in a project with its own permission scheme. A support agent without access never sees their keys. Jira Free has no custom permission schemes: there Provision leaves the project unrestricted and says so, and the panel still hides keys a viewer cannot open.
+- Agent and MCP actions run as the calling user. Inputs such as an issue key are looked up as that user, so they cannot widen access.
+- Setup actions are accepted only from the admin setup page.
+
+## Install and set up
+
+1. Open the installation link and install BatchShield on a Jira site with Jira Service Management.
+2. Go to **Jira settings → Apps → BatchShield setup**.
+3. Click **Provision**. It creates or reuses the RMA service project, the BS fields and their screens, the "Return Merchandise Authorization" request type with its intake form, and the restricted investigation project. Each step shows its status, and you can run it again safely.
+4. In the request type settings, put "Return Merchandise Authorization" in a portal group (Jira has no API for this). Readiness links to the page.
+5. Click **Check readiness**. Every item should be green.
+6. Click **Start or resume demo run**. It loads the demo lots and policy, creates 8 demo requests (labelled `bs-demo`, summaries start with `[Demo]`), confirms their evidence, and stops at **Demo ready** with links to the investigation and safety review. **Clean up demo run** deletes only what the run created. Two of the demo requests go to a second desk, RMA-EU, which only admins can browse, so an agent outside it sees "Partial view" in the panel. Demo lots and the demo policy stay loaded.
+
+### Rovo agent
+
+The agent needs Rovo on the site. Open any RMA request and click **Ask BatchShield** in the panel, or pick BatchShield in Rovo chat.
+
+### MCP
+
+1. A site admin enables the tools once: **Atlassian Administration → Apps → Sites → (site) → Connected apps → BatchShield → Details → Tools → Enable tools**.
+2. Add the MCP server `https://mcp.atlassian.com/forge/0ddb0864-6b8a-4d2e-83fd-db7c52173824` to your client and sign in.
+3. Ask, for example, "Which lots look suspicious?" or "Explain the units on RMA-4".
+
+## How it is built
+
+- `src/core/` — the rules engine: normalising requests, lot resolution, signal detection, unit decisions, plans, and the safety brief. Pure functions with no Forge imports.
+- `src/application/` — use cases: ingest, recompute, approve and execute, confirm evidence, record outcomes, the agent actions, lot status, setup, and the demo run.
+- `src/adapters/` — Jira, JSM, Forms, KVS storage, and the LLM calls.
+- `src/frontend/` — the issue panel and the setup page (UI Kit).
+- `src/triggers.ts`, `src/agent.js`, `src/index.js` — Forge entry points for events, the hourly run, agent actions, and resolvers.
+
+Writes carry a `[BS:<id>]` marker so every step can be retried without duplicates. Long work runs in time-boxed chunks under the 25-second resolver limit and resumes on the next call or the hourly run.
+
+## Development
+
+```bash
+npm install
+npm test           # vitest
+npm run typecheck
+npx forge lint
+forge deploy -e development
+```
+
+## Limits
+
+- Portal group placement of the request type is manual.
+- The LLM is used only for wording (the evidence request draft and the safety brief summary). Decisions and numbers never come from it.
