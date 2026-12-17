@@ -223,15 +223,17 @@ describe('investigation panel view', () => {
       investigationOwnerAccountId: 'acct-owner',
       safetyReviewerAccountId: 'acct-safety',
     });
+    const names: Record<string, string> = { 'acct-owner': 'Olu Owner', 'acct-safety': 'Sam Safety' };
+    h.deps.displayName = async (id: string) => names[id] ?? '';
     expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the lot' }, '20001', 'acct-owner', h.deps)).toEqual({
       ok: true,
     });
     expect(await setSafetyDecision({ status: 'NOT_SAFETY' }, '20001', 'acct-safety', h.deps)).toEqual({ ok: true });
 
     const view = investigationView(await panelView('20001', 'acct-owner', h.deps));
-    expect(view.containment.setByLabel).toBe('investigation owner');
+    expect(view.containment.setByLabel).toBe('Olu Owner');
     expect(view.containment.canSet).toBe(true);
-    expect(view.safety.setByLabel).toBe('safety reviewer');
+    expect(view.safety.setByLabel).toBe('Sam Safety');
     expect(view.safety.canSet).toBe(false);
     expect(JSON.stringify(view.containment)).not.toContain('acct-owner');
     expect(JSON.stringify(view.safety)).not.toContain('acct-safety');
@@ -243,8 +245,14 @@ describe('investigation panel view', () => {
     h.hidden.add('20005');
     const partial = await panelView('20008', 'viewer', h.deps);
     if (!partial.partial) throw new Error('expected a partial view');
-    expect(partial.containment?.setByLabel).toBe('investigation owner');
+    expect(partial.containment?.setByLabel).toBe('Olu Owner');
     expect(partial.containment && 'canSet' in partial.containment).toBe(false);
     expect(JSON.stringify(partial.containment)).not.toContain('acct-owner');
+
+    // Without a stored name the role is shown.
+    h.deps.displayName = async () => { throw new Error('down'); };
+    expect(await setContainment({ status: 'INSPECT_BEFORE_USE' }, '20001', 'acct-owner', h.deps)).toEqual({ ok: true });
+    h.hidden.delete('20005');
+    expect(investigationView(await panelView('20001', 'acct-owner', h.deps)).containment.setByLabel).toBe('the investigation owner');
   });
 });

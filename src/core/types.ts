@@ -406,6 +406,8 @@ export interface Containment {
   status: ContainmentStatus;
   note?: string;
   setBy: Id;
+  /** Display name at the time it was set, for the panel. */
+  setByName?: string;
   setAt: ISODateTime;
 }
 
@@ -414,6 +416,7 @@ export type SafetyDecisionStatus = 'NOT_ASSESSED' | 'NOT_SAFETY' | 'POSSIBLE_REP
 export interface SafetyDecision {
   status: SafetyDecisionStatus;
   setBy: Id;
+  setByName?: string;
   setAt: ISODateTime;
 }
 

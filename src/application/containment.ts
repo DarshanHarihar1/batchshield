@@ -17,6 +17,15 @@ function lotIdForIssue(world: World, issueId: string): string | undefined {
   return world.unresolved.find((item) => item.issueId === issueId)?.lotId;
 }
 
+async function nameOf(accountId: string, deps: AppDeps): Promise<{ setByName?: string }> {
+  try {
+    const name = (await deps.displayName(accountId)).trim();
+    return name ? { setByName: name.slice(0, 120) } : {};
+  } catch {
+    return {};
+  }
+}
+
 function canHold(policy: Policy, accountId: string): boolean {
   return accountId.length > 0 && (
     accountId === policy.approverAccountId
@@ -74,6 +83,7 @@ export async function setContainment(
     const containment: Containment = {
       status,
       setBy: accountId,
+      ...(await nameOf(accountId, deps)),
       setAt: new Date(deps.nowMs()).toISOString(),
       ...(noted.note ? { note: noted.note } : {}),
     };
@@ -109,6 +119,7 @@ export async function setSafetyDecision(
     const safetyDecision: SafetyDecision = {
       status,
       setBy: accountId,
+      ...(await nameOf(accountId, deps)),
       setAt: new Date(deps.nowMs()).toISOString(),
     };
     await deps.putInvestigation({ ...fresh, safetyDecision });

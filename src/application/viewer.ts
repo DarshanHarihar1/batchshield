@@ -595,7 +595,7 @@ async function fullViewOf(
     ...(lot.supplier ? { supplier: lot.supplier } : {}),
     ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
     containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
-    safety: safetyOf(investigation, policy, accountId),
+    safety: safetyOf(investigation, policy, accountId, signal.firstReportAt),
   };
 }
 
@@ -653,7 +653,7 @@ function containmentOf(
   };
   if (stored?.note) view.note = stored.note;
   if (stored?.setAt) view.setAt = stored.setAt;
-  const label = actorLabel(policy, stored?.setBy);
+  const label = whoSet(policy, stored);
   if (label) view.setByLabel = label;
   return view;
 }
@@ -669,7 +669,7 @@ function holdBanner(
   if (stored.status !== 'QUARANTINE' && stored.status !== 'INSPECT_BEFORE_USE' && stored.status !== 'CONTAINED') {
     return undefined;
   }
-  const label = actorLabel(policy, stored.setBy);
+  const label = whoSet(policy, stored);
   return {
     status: stored.status,
     setAt: stored.setAt,
@@ -679,7 +679,19 @@ function holdBanner(
   };
 }
 
-function safetyOf(investigation: Investigation, policy: Policy | undefined, accountId: string): PanelSafety {
+function whoSet(policy: Policy | undefined, stored: { setBy: string; setByName?: string } | undefined): string {
+  if (!stored) return '';
+  if (stored.setByName) return stored.setByName;
+  const role = actorLabel(policy, stored.setBy);
+  return role ? `the ${role}` : '';
+}
+
+function safetyOf(
+  investigation: Investigation,
+  policy: Policy | undefined,
+  accountId: string,
+  firstReportAt: string | undefined,
+): PanelSafety {
   const stored = investigation.safetyDecision;
   const view: PanelSafety = {
     status: stored?.status ?? 'NOT_ASSESSED',
@@ -687,9 +699,10 @@ function safetyOf(investigation: Investigation, policy: Policy | undefined, acco
   };
   if (!stored) return view;
   view.setAt = stored.setAt;
-  const label = actorLabel(policy, stored.setBy);
+  const label = whoSet(policy, stored);
   if (label) view.setByLabel = label;
-  const days = daysAfterFirstReport(stored.setAt, investigation.detection.firstReportAt);
+  // Same first report the panel shows, so the two lines agree.
+  const days = daysAfterFirstReport(stored.setAt, firstReportAt ?? investigation.detection.firstReportAt);
   if (days !== undefined) view.daysAfterFirstReport = days;
   return view;
 }

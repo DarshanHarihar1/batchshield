@@ -245,7 +245,7 @@ function newReportsLine(count) {
 
 function recordedLine(record, daysAfter) {
   const date = when(record && record.setAt);
-  const who = record && record.setByLabel ? `Set by the ${record.setByLabel}` : 'Set';
+  const who = record && record.setByLabel ? `Set by ${record.setByLabel}` : 'Set';
   const base = date ? `${who} on ${date}` : who;
   if (typeof daysAfter !== 'number') return `${base}.`;
   const word = daysAfter === 1 ? 'day' : 'days';
