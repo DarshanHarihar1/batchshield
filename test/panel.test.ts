@@ -234,14 +234,24 @@ describe('investigation panel view', () => {
     const view = investigationView(await panelView('20001', 'acct-owner', h.deps));
     expect(view.containment.setByLabel).toBe('Olu Owner');
     expect(view.containment.canSet).toBe(true);
-    expect(view.safety.setByLabel).toBe('Sam Safety');
-    expect(view.safety.canSet).toBe(false);
+    expect(view.safety?.setByLabel).toBe('Sam Safety');
+    expect(view.safety?.canSet).toBe(false);
     expect(JSON.stringify(view.containment)).not.toContain('acct-owner');
     expect(JSON.stringify(view.safety)).not.toContain('acct-safety');
 
+    // Someone who cannot open the safety assessment does not see its decision.
+    const snapshot = await recomputeNow(h.deps);
+    const safetyIssue = [...snapshot.investigations.values()].map((item) => item.investigation.safetyIssueId).find(Boolean);
+    expect(safetyIssue).toBeDefined();
+    if (safetyIssue) {
+      h.hidden.add(safetyIssue);
+      expect(investigationView(await panelView('20001', 'acct-owner', h.deps)).safety).toBeUndefined();
+      h.hidden.delete(safetyIssue);
+    }
+
     const stranger = investigationView(await panelView('20001', 'viewer', h.deps));
     expect(stranger.containment.canSet).toBe(false);
-    expect(stranger.safety.canSet).toBe(false);
+    expect(stranger.safety?.canSet).toBe(false);
 
     h.hidden.add('20005');
     const partial = await panelView('20008', 'viewer', h.deps);

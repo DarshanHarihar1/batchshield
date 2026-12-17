@@ -306,7 +306,7 @@ describe('containment and safety decision', () => {
 
     const viewer = investigationView(await panelView('20008', 'viewer', h.deps));
     expect(viewer.containment.canSet).toBe(false);
-    expect(viewer.safety.canSet).toBe(false);
+    expect(viewer.safety?.canSet).toBe(false);
     expect(viewer.containment.newReports).toBe(5);
 
     h.hidden.add('20005');

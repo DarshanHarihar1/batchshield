@@ -1,3 +1,4 @@
+import { canSeeSafety } from './lot-status';
 import {
   buildUnits,
   decideUnit,
@@ -182,7 +183,7 @@ export type PanelView =
       supplier?: string;
       componentLot?: string;
       containment: PanelContainment;
-      safety: PanelSafety;
+      safety?: PanelSafety;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -600,7 +601,7 @@ async function fullViewOf(
     ...(lot.supplier ? { supplier: lot.supplier } : {}),
     ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
     containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
-    safety: safetyOf(investigation, policy, accountId, signal.firstReportAt),
+    ...(await canSeeSafety(deps, investigation) ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt) } : {}),
   };
 }
 

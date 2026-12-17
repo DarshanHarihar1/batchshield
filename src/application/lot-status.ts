@@ -249,7 +249,7 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
     const facts = await investigationWords(deps, lot.lotId);
     if (facts) {
       spoken.containment = facts.containment;
-      spoken.safetyDecision = facts.safetyDecision;
+      if (facts.safetyDecision) spoken.safetyDecision = facts.safetyDecision;
     }
     lots.push(spoken);
   }
@@ -273,17 +273,23 @@ function safetyFacts(decision: SafetyDecision | undefined): SafetyWords {
   return { status: safetyLabel(decision.status), setAt: decision.setAt };
 }
 
+/** The safety read is visible only to people who can open the safety assessment (or the investigation when there is none). */
+export async function canSeeSafety(deps: AppDeps, investigation: { safetyIssueId?: string; investigationIssueId?: string }): Promise<boolean> {
+  const issueId = investigation.safetyIssueId ?? investigation.investigationIssueId;
+  return !issueId || deps.canSeeIssue(issueId);
+}
+
 async function investigationWords(
   deps: AppDeps,
   lotId: string,
-): Promise<{ containment: HoldWords; safetyDecision: SafetyWords } | undefined> {
+): Promise<{ containment: HoldWords; safetyDecision?: SafetyWords } | undefined> {
   const investigationId = await deps.getOpenInvestigationId(lotId);
   const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
   const investigation = stored && stored.status === 'OPEN' ? stored : undefined;
   if (!investigation) return undefined;
   return {
     containment: containmentFacts(investigation.containment),
-    safetyDecision: safetyFacts(investigation.safetyDecision),
+    ...(await canSeeSafety(deps, investigation) ? { safetyDecision: safetyFacts(investigation.safetyDecision) } : {}),
   };
 }
 
@@ -322,7 +328,7 @@ async function pageDecoration(
   const restricted = !!issueId && !(await deps.canSeeIssue(issueId));
   return {
     containment: containmentLabel(investigation?.containment?.status),
-    safety: safetyLabel(investigation?.safetyDecision?.status),
+    safety: investigation && !(await canSeeSafety(deps, investigation)) ? 'Restricted' : safetyLabel(investigation?.safetyDecision?.status),
     plan: planLabel(row.proposalStatus),
     investigationRestricted: restricted,
     canPack: row.status === 'SUSPECTED' && !!issueId && !restricted,
