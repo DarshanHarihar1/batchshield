@@ -182,7 +182,7 @@ describe('agent actions', () => {
     }, h.deps);
     expect(excluded.ok).toBe(true);
     if (!excluded.ok) return;
-    const text = excluded.units.flatMap((unit) => unit.explanation.rules.map((rule) => rule.text)).join('\n');
+    const text = excluded.units.flatMap((unit) => unit.explanation.rules).join('\n');
     expect(text).toContain('a policy exclusion applies: Installer not certified');
     expect(excluded.units[0]?.guidance).toBe('none');
   });

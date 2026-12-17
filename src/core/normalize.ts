@@ -16,10 +16,15 @@ import type {
 const SERIAL_RE = /^[A-Z0-9-]{2,40}$/;
 const isSerial = (value: string) => SERIAL_RE.test(value);
 
+const TEXT_LIMIT = 4000;
+
 export function normalizeSerial(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined;
   const serial = v.trim().toUpperCase().replace(/\s+/g, '');
-  return serial === '' ? undefined : serial;
+  // Form values may contain punctuation. Emoji and huge strings are not serials.
+  if (serial === '' || serial.length > 40) return undefined;
+  if (/[^\x21-\x7E]/.test(serial)) return undefined;
+  return serial;
 }
 
 export function normalizeCode(v: unknown): string | undefined {
@@ -183,7 +188,8 @@ function trimmedText(v: unknown): string | undefined {
   const text = asText(v);
   if (text === undefined) return undefined;
   const trimmed = text.trim();
-  return trimmed === '' ? undefined : trimmed;
+  if (trimmed === '') return undefined;
+  return trimmed.length > TEXT_LIMIT ? trimmed.slice(0, TEXT_LIMIT) : trimmed;
 }
 
 function asText(v: unknown): string | undefined {
@@ -194,12 +200,48 @@ function asText(v: unknown): string | undefined {
   return undefined;
 }
 
-function asIso(v: unknown): string | undefined {
-  const text = asText(v)?.trim();
+/**
+ * A real calendar date as `YYYY-MM-DD`, or a full ISO timestamp that does not roll over.
+ * `Date.parse('2024-02-31')` is March, so that string is rejected.
+ */
+export function strictIso(v: unknown): string | undefined {
+  const text = typeof v === 'string' ? v.trim() : asText(v)?.trim();
   if (!text) return undefined;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (dateOnly) {
+    const year = dateOnly[1];
+    const month = dateOnly[2];
+    const day = dateOnly[3];
+    if (!year || !month || !day || !calendarDate(year, month, day)) return undefined;
+    return new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))).toISOString();
+  }
+  const dateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(text);
+  if (!dateTime) return undefined;
+  const year = dateTime[1];
+  const month = dateTime[2];
+  const day = dateTime[3];
+  const hour = dateTime[4];
+  const minute = dateTime[5];
+  const second = dateTime[6];
+  if (!year || !month || !day || !hour || !minute || !second) return undefined;
+  if (!calendarDate(year, month, day)) return undefined;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 60) return undefined;
   const ms = Date.parse(text);
   if (!Number.isFinite(ms)) return undefined;
   return new Date(ms).toISOString();
+}
+
+function calendarDate(year: string, month: string, day: string): boolean {
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  if (m < 1 || m > 12 || d < 1) return false;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+function asIso(v: unknown): string | undefined {
+  return strictIso(v);
 }
 
 function isSelect(v: unknown): v is { value: string } {

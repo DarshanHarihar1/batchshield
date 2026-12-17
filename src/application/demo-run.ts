@@ -153,6 +153,13 @@ function withKeys(inv: Investigation | undefined): { investigationKey?: string; 
   };
 }
 
+const DEMO_LOCK = 'demo-run';
+
+function demoLockTtl(nowMs: number, deadlineMs: number): number {
+  const remainingSec = Math.ceil((deadlineMs - nowMs) / 1000);
+  return Math.max(30, remainingSec + 15);
+}
+
 export async function advanceDemoRun(
   input: { accountId: string; projectKey: string; deadlineMs: number },
   deps: DemoRunDeps,
@@ -160,6 +167,26 @@ export async function advanceDemoRun(
   if (!input.accountId) {
     return { runId: '', done: 0, total: TOTAL, step: 'lots', ready: false, error: 'no account id' };
   }
+  const owner = randomUUID();
+  const lockAt = deps.nowMs();
+  const got = await deps.acquireLock(DEMO_LOCK, owner, lockAt, demoLockTtl(lockAt, input.deadlineMs));
+  if (got === 'BUSY') {
+    const stored = await deps.getDemoRun();
+    if (!stored) return { runId: '', done: 0, total: TOTAL, step: 'lots', ready: false };
+    const step = stored.steps.length > 0 ? stored.steps[stored.steps.length - 1]! : 'lots';
+    return progress(stored, step, { ready: stored.steps.includes('ready') });
+  }
+  try {
+    return await advanceDemoRunBody(input, deps);
+  } finally {
+    await deps.releaseLock(DEMO_LOCK, owner);
+  }
+}
+
+async function advanceDemoRunBody(
+  input: { accountId: string; projectKey: string; deadlineMs: number },
+  deps: DemoRunDeps,
+): Promise<DemoRunProgress> {
   const projectKey = input.projectKey.trim() || 'RMA';
   let stored = await deps.getDemoRun();
   if (!stored || stored.cleanedAt || stored.projectKey !== projectKey) {
@@ -332,6 +359,21 @@ export async function advanceDemoRun(
 }
 
 export async function cleanupDemoRun(
+  input: { deadlineMs: number },
+  deps: DemoRunDeps,
+): Promise<{ already: boolean }> {
+  const owner = randomUUID();
+  const lockAt = deps.nowMs();
+  const got = await deps.acquireLock(DEMO_LOCK, owner, lockAt, demoLockTtl(lockAt, input.deadlineMs));
+  if (got === 'BUSY') return { already: false };
+  try {
+    return await cleanupDemoRunBody(input, deps);
+  } finally {
+    await deps.releaseLock(DEMO_LOCK, owner);
+  }
+}
+
+async function cleanupDemoRunBody(
   input: { deadlineMs: number },
   deps: DemoRunDeps,
 ): Promise<{ already: boolean }> {

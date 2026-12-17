@@ -1,4 +1,4 @@
-import { validateLots, type Lot } from '../core/index';
+import { strictIso, validateLots, type Lot } from '../core/index';
 
 export type ImportResult = { ok: true; count: number } | { ok: false; errors: string[] };
 
@@ -80,16 +80,23 @@ function cell(cols: Map<string, number>, row: string[], name: string): string {
 }
 
 function positive(value: string): number | undefined {
-  if (!value) return undefined;
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return undefined;
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return undefined;
   return n;
 }
 
-function cents(value: string): number | undefined {
-  if (!value) return undefined;
+function positiveInt(value: string): number | undefined {
+  if (!/^[1-9]\d*$/.test(value)) return undefined;
   const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return undefined;
+  if (!Number.isSafeInteger(n) || n <= 0) return undefined;
+  return n;
+}
+
+function cents(value: string): number | undefined {
+  if (!/^(?:0|[1-9]\d*)$/.test(value)) return undefined;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0) return undefined;
   return n;
 }
 
@@ -121,27 +128,27 @@ export function parseLotsCsv(
     const revision = cell(cols, row, 'revision');
     const product = cell(cols, row, 'product');
     const componentFamily = cell(cols, row, 'componentFamily');
-    const shippedUnits = positive(cell(cols, row, 'shippedUnits'));
-    const shipStart = cell(cols, row, 'shipStart');
+    const shippedUnits = positiveInt(cell(cols, row, 'shippedUnits'));
+    const shipStart = strictIso(cell(cols, row, 'shipStart'));
     const baseline = positive(cell(cols, row, 'baselineRatePerWindow'));
-    const windowDays = positive(cell(cols, row, 'windowDays'));
+    const windowDays = positiveInt(cell(cols, row, 'windowDays'));
     const rule = countRule(cell(cols, row, 'faultCodes'));
     const unitReplacementCents = cents(cell(cols, row, 'unitReplacementCents'));
     const fieldKitCents = cents(cell(cols, row, 'fieldKitCents'));
-    const effectiveDate = cell(cols, row, 'effectiveDate');
+    const effectiveDate = strictIso(cell(cols, row, 'effectiveDate'));
     const rowErrors: string[] = [];
     if (!lotId) rowErrors.push('lotId is required');
     if (!revision) rowErrors.push('revision is required');
     if (!product) rowErrors.push('product is required');
     if (!componentFamily) rowErrors.push('componentFamily is required');
     if (shippedUnits === undefined) rowErrors.push('shippedUnits must be > 0');
-    if (!shipStart || !Number.isFinite(Date.parse(shipStart))) rowErrors.push('shipStart is not a date');
+    if (!shipStart) rowErrors.push('shipStart is not a date');
     if (baseline === undefined) rowErrors.push('baselineRatePerWindow must be > 0');
     if (windowDays === undefined) rowErrors.push('windowDays must be > 0');
     if (!rule) rowErrors.push('faultCodes is required');
     if (unitReplacementCents === undefined) rowErrors.push('unitReplacementCents must be a number >= 0');
     if (fieldKitCents === undefined) rowErrors.push('fieldKitCents must be a number >= 0');
-    if (!effectiveDate || !Number.isFinite(Date.parse(effectiveDate))) rowErrors.push('effectiveDate is not a date');
+    if (!effectiveDate) rowErrors.push('effectiveDate is not a date');
     if (rowErrors.length > 0) {
       for (const message of rowErrors) errors.push(`Row ${line}: ${message}`);
       continue;
@@ -157,14 +164,14 @@ export function parseLotsCsv(
       product,
       componentFamily,
       shippedUnits: shippedUnits!,
-      shipStart: new Date(Date.parse(shipStart)).toISOString(),
+      shipStart: shipStart!,
       baselineRatePerWindow: baseline!,
       windowDays: windowDays!,
       countRule: rule!,
       unitReplacementCents: unitReplacementCents!,
       fieldKitCents: fieldKitCents!,
       source,
-      effectiveDate: new Date(Date.parse(effectiveDate)).toISOString(),
+      effectiveDate: effectiveDate!,
       importedBy: meta.importedBy,
       importedAt: meta.importedAt,
     };
@@ -176,8 +183,9 @@ export function parseLotsCsv(
     if (supplier) lot.supplier = supplier;
     if (componentLot) lot.componentLot = componentLot;
     if (shipEnd) {
-      if (!Number.isFinite(Date.parse(shipEnd))) errors.push(`Row ${line}: shipEnd is not a date`);
-      else lot.shipEnd = new Date(Date.parse(shipEnd)).toISOString();
+      const end = strictIso(shipEnd);
+      if (!end) errors.push(`Row ${line}: shipEnd is not a date`);
+      else lot.shipEnd = end;
     }
     lots.push(lot);
   }

@@ -9,7 +9,7 @@ import {
 } from '../core/index';
 import type { AppDeps } from './deps';
 import { executeActions } from './execute';
-import { loadWorld, planPair, recompute, seesEveryUnitIssue, type World } from './recompute';
+import { issueBelongsToInvestigation, loadWorld, planPair, recompute, seesEveryUnitIssue, type World } from './recompute';
 
 // Resolver invocations are capped at 25 s. Deadlines are absolute from the call start; the executor
 // stops 5 s before them, and Continue resumes whatever is left.
@@ -77,7 +77,26 @@ async function runRemedy(
   };
 }
 
-export async function approve(input: { proposalId: string }, accountId: string, deps: AppDeps): Promise<ApproveResult> {
+async function boundToIssue(
+  deps: AppDeps,
+  issueId: string | undefined,
+  investigationId: string,
+): Promise<true | string> {
+  if (issueId === undefined) return true;
+  if (!issueId) return 'NO_ISSUE';
+  const world = await loadWorld(deps, deps.nowMs());
+  if (!world) return 'NO_PROPOSAL';
+  const investigation = await deps.getInvestigation(investigationId);
+  if (!investigation || investigation.status !== 'OPEN') return 'NO_PROPOSAL';
+  if (!issueBelongsToInvestigation(world, investigation, issueId)) return 'NOT_VISIBLE';
+  return true;
+}
+
+export async function approve(
+  input: { proposalId: string; issueId?: string },
+  accountId: string,
+  deps: AppDeps,
+): Promise<ApproveResult> {
   const started = deps.nowMs();
   const snapshot = await recompute(deps, {
     nowMs: started,
@@ -92,6 +111,9 @@ export async function approve(input: { proposalId: string }, accountId: string, 
     if (!stored) return { ok: false, reason: 'NO_PROPOSAL' };
     investigationId = stored.investigationId;
   }
+
+  const bound = await boundToIssue(deps, input.issueId, investigationId);
+  if (bound !== true) return { ok: false, reason: bound };
 
   const owner = randomUUID();
   let locked = false;
@@ -127,12 +149,14 @@ export async function approve(input: { proposalId: string }, accountId: string, 
 }
 
 export async function continueExecution(
-  input: { investigationId: string },
+  input: { investigationId: string; issueId?: string },
   accountId: string,
   deps: AppDeps,
 ): Promise<ApproveResult> {
   const started = deps.nowMs();
   if (!input.investigationId) return { ok: false, reason: 'NO_PROPOSAL' };
+  const bound = await boundToIssue(deps, input.issueId, input.investigationId);
+  if (bound !== true) return { ok: false, reason: bound };
   const owner = randomUUID();
   let locked = false;
   try {

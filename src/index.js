@@ -88,9 +88,8 @@ resolver.define('bsPanel', async ({ context }) => {
 resolver.define('bsDraftEvidence', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const panelIssue = issueIdFrom(context);
-  const given = typeof body.issueId === 'string' && body.issueId.length > 0 ? body.issueId : '';
-  const issueId = given || panelIssue;
-  if (!issueId) return { ok: false, reason: 'NO_ISSUE' };
+  if (!panelIssue) return { ok: false, reason: 'NO_ISSUE' };
+  const issueId = panelIssue;
   const deps = buildDeps();
   if (!(await deps.canSeeIssue(issueId))) return { ok: false, reason: 'NOT_VISIBLE' };
   const serial = typeof body.serial === 'string' && body.serial.trim() ? body.serial : undefined;
@@ -122,7 +121,7 @@ resolver.define('bsConfirm', async ({ payload, context }) => {
   if (!issueId) return { ok: false, error: 'NO_ISSUE' };
   const deps = buildDeps();
   if (given && !(await deps.canSeeIssue(issueId))) return { ok: false, error: 'NOT_VISIBLE' };
-  const input = { issueId, key: body.key, value: body.value, source: body.source };
+  const input = { issueId, key: body.key, value: body.value, source: body.source, viewerIssueId: panelIssue };
   if (typeof body.sourceRef === 'string') input.sourceRef = body.sourceRef;
   return confirmEvidence(input, accountIdFrom(context), deps);
 });
@@ -142,7 +141,7 @@ resolver.define('bsRecordOutcome', async ({ payload, context }) => {
 resolver.define('bsApprove', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const proposalId = typeof body.proposalId === 'string' ? body.proposalId : '';
-  const result = await approve({ proposalId }, accountIdFrom(context), buildDeps());
+  const result = await approve({ proposalId, issueId: issueIdFrom(context) }, accountIdFrom(context), buildDeps());
   console.log(JSON.stringify({ bs: 'approve', result }));
   return result;
 });
@@ -174,7 +173,7 @@ resolver.define('bsSetSafety', async ({ payload, context }) => {
 resolver.define('bsContinue', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const investigationId = typeof body.investigationId === 'string' ? body.investigationId : '';
-  const result = await continueExecution({ investigationId }, accountIdFrom(context), buildDeps());
+  const result = await continueExecution({ investigationId, issueId: issueIdFrom(context) }, accountIdFrom(context), buildDeps());
   console.log(JSON.stringify({ bs: 'continue', result }));
   return result;
 });

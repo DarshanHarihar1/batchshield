@@ -28,6 +28,7 @@ import {
   loadWorld,
   planPair,
   recompute,
+  seesEveryUnitIssue,
   siblingLots,
   type InvestigationView,
   type World,
@@ -516,13 +517,17 @@ async function fullViewOf(
     };
   });
 
-  const siblings = siblingLots(world, lot).map((item) => ({
-    lotId: item.lotId,
-    n: item.n,
-    shipped: item.shippedUnits,
-    multiplier: item.multiplier,
-    status: item.status,
-  }));
+  const siblings: { lotId: string; n: number; shipped: number; multiplier: number | null; status: string }[] = [];
+  for (const item of siblingLots(world, lot)) {
+    if (!(await seesEveryUnitIssue(deps, world, item.lotId))) continue;
+    siblings.push({
+      lotId: item.lotId,
+      n: item.n,
+      shipped: item.shippedUnits,
+      multiplier: item.multiplier,
+      status: item.status,
+    });
+  }
 
   let changes: { added: string[]; removed: string[]; estimateDeltaCents: number } | null = null;
   if (proposal?.supersedes && status === 'PENDING') {

@@ -1,7 +1,10 @@
 import {
   EVIDENCE_LABEL,
+  STATE_TEXT,
   buildBriefFacts,
   chaseFacts,
+  evidenceSourceText,
+  evidenceStatusText,
   explainUnit,
   hashId,
   normalizeSerial,
@@ -29,7 +32,7 @@ export type EvidenceWording = {
 };
 
 export type BriefWording = {
-  briefWording(facts: BriefFacts): Promise<WordingResult>;
+  briefWording(facts: unknown): Promise<WordingResult>;
 };
 
 export type AgentRequest = {
@@ -106,7 +109,10 @@ export async function resolveAgentRequest(
   input: ActionInput,
   deps: AppDeps,
 ): Promise<{ ok: true; request: AgentRequest } | { ok: false; reason: 'NO_ISSUE' | 'NOT_VISIBLE' }> {
-  if (input.issueId) return { ok: true, request: requestOf(input.issueId, input.issueKey, input) };
+  if (input.issueId) {
+    if (!(await deps.canSeeIssue(input.issueId))) return { ok: false, reason: 'NOT_VISIBLE' };
+    return { ok: true, request: requestOf(input.issueId, input.issueKey, input) };
+  }
   const key = input.inputIssueKey ?? '';
   if (!key) return { ok: true, request: requestOf('', '', input) };
   const issueId = await findIssueIdByKey(deps, key);
@@ -115,12 +121,60 @@ export async function resolveAgentRequest(
   return { ok: true, request: requestOf(issueId, key, input) };
 }
 
+export type SpokenEvidence = {
+  label: string;
+  status: string;
+  value: string | null;
+  source: string | null;
+  sourceRef: string | null;
+  confirmed: boolean;
+  ticketKey: string | null;
+};
+
+/** Agent-facing explanation. States, reasons, and sources are words, never raw codes. */
+export type SpokenExplanation = {
+  serial: string;
+  state: string;
+  rules: string[];
+  exclusion?: string;
+  missing: string[];
+  evidence: SpokenEvidence[];
+  tickets: string[];
+  policy: string | null;
+};
+
 type ExplainedUnit = {
-  explanation: UnitExplanation;
+  explanation: SpokenExplanation;
   guidance: string;
   outcome: string | null;
   investigationKey?: string;
 };
+
+export function unitsExplained(count: number): string {
+  return count === 1 ? '1 unit explained.' : `${count} units explained.`;
+}
+
+function presentExplanation(explanation: UnitExplanation): SpokenExplanation {
+  const spoken: SpokenExplanation = {
+    serial: explanation.serial,
+    state: explanation.stateText,
+    rules: explanation.rules.map((rule) => rule.text),
+    missing: explanation.missing.map((item) => item.label),
+    evidence: explanation.evidence.map((row) => ({
+      label: row.label,
+      status: evidenceStatusText(row.status),
+      value: row.value,
+      source: row.source ? evidenceSourceText(row.source) : null,
+      sourceRef: row.sourceRef,
+      confirmed: row.confirmed,
+      ticketKey: row.ticketKey,
+    })),
+    tickets: explanation.tickets,
+    policy: explanation.policy,
+  };
+  if (explanation.exclusion) spoken.exclusion = explanation.exclusion;
+  return spoken;
+}
 
 export type ExplainResult =
   | { ok: true; units: ExplainedUnit[] }
@@ -238,7 +292,7 @@ export async function explainUnits(request: AgentRequest, deps: AppDeps): Promis
     const policy = lot ? world.policies.get(lot.componentFamily) : undefined;
     const words = await unitWords(deps, world, unit);
     const row: ExplainedUnit = {
-      explanation: explainUnit(unit, decision, policy, unitEvidence(world, unit)),
+      explanation: presentExplanation(explainUnit(unit, decision, policy, unitEvidence(world, unit))),
       guidance: words.guidance,
       outcome: words.outcome,
     };
@@ -331,9 +385,31 @@ function stableFacts(facts: BriefFacts): Omit<BriefFacts, 'checkedAt'> {
   return rest;
 }
 
+function plainBrief(facts: BriefFacts): unknown {
+  const counts: Record<string, number> = {};
+  for (const state of Object.keys(facts.stateCounts) as Array<keyof BriefFacts['stateCounts']>) {
+    counts[STATE_TEXT[state]] = facts.stateCounts[state];
+  }
+  return {
+    ...facts,
+    unitsInScope: facts.unitsInScope.map((unit) => ({ serial: unit.serial, state: STATE_TEXT[unit.state] })),
+    units: facts.units.map((unit) => ({
+      serial: unit.serial,
+      state: STATE_TEXT[unit.state],
+      missing: unit.missing.map((key) => EVIDENCE_LABEL[key]),
+      ticketKeys: unit.ticketKeys,
+    })),
+    siblings: facts.siblings.map((sibling) => ({
+      ...sibling,
+      status: sibling.status.replaceAll('_', ' ').toLowerCase(),
+    })),
+    stateCounts: counts,
+  };
+}
+
 async function summaryOf(facts: BriefFacts, wording: BriefWording): Promise<string> {
   try {
-    const result = await wording.briefWording(facts);
+    const result = await wording.briefWording(plainBrief(facts));
     if (!result.ok) return '';
     return result.text.trim();
   } catch {
@@ -370,7 +446,11 @@ export async function updateSafetyBrief(
   const signal = world.signals.find((item) => item.lotId === investigation.lotId);
   if (!lot || !signal) return { ok: false, reason: 'NO_INVESTIGATION' };
   const policy = world.policies.get(lot.componentFamily);
-  const facts = buildBriefFacts(lot, signal, world.units, world.decisions, policy, siblingLots(world, lot));
+  const siblings: Array<ReturnType<typeof siblingLots>[number]> = [];
+  for (const sibling of siblingLots(world, lot)) {
+    if (await seesEveryUnitIssue(deps, world, sibling.lotId)) siblings.push(sibling);
+  }
+  const facts = buildBriefFacts(lot, signal, world.units, world.decisions, policy, siblings);
   const briefId = hashId('brief', investigation.investigationId, stableFacts(facts));
   const search = await deps.findCommentsByMarker('user', investigation.safetyIssueId, briefId);
   if (!search.complete) return { ok: false, reason: 'UNCONFIRMED' };

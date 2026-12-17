@@ -1,21 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { Containment, ContainmentStatus, Policy, SafetyDecision, SafetyDecisionStatus } from '../core/index';
 import type { AppDeps } from './deps';
-import { loadWorld, type World } from './recompute';
+import { loadWorld, lotIdForIssue, seesEveryUnitIssue, type World } from './recompute';
 
 export type HoldResult =
   | { ok: true }
-  | { ok: false; reason: 'NOT_ALLOWED' | 'BAD_STATUS' | 'BAD_NOTE' | 'NO_INVESTIGATION' | 'BUSY' };
+  | { ok: false; reason: 'NOT_ALLOWED' | 'NOT_VISIBLE' | 'BAD_STATUS' | 'BAD_NOTE' | 'NO_INVESTIGATION' | 'BUSY' };
 
 const CONTAINMENT: readonly ContainmentStatus[] = ['NONE', 'QUARANTINE', 'INSPECT_BEFORE_USE', 'CONTAINED'];
 const SAFETY: readonly SafetyDecisionStatus[] = ['NOT_ASSESSED', 'NOT_SAFETY', 'POSSIBLE_REPORTABLE'];
 const NOTE_LIMIT = 500;
-
-function lotIdForIssue(world: World, issueId: string): string | undefined {
-  const owned = world.units.find((unit) => unit.issueIds.includes(issueId));
-  if (owned && owned.lot.status === 'RESOLVED') return owned.lot.lotId;
-  return world.unresolved.find((item) => item.issueId === issueId)?.lotId;
-}
 
 function canHold(policy: Policy, accountId: string): boolean {
   return accountId.length > 0 && (
@@ -45,7 +39,7 @@ async function openForIssue(issueId: string, deps: AppDeps) {
   if (!investigation || investigation.status !== 'OPEN') return undefined;
   const lot = world.lots.find((item) => item.lotId === lotId);
   const policy = lot ? world.policies.get(lot.componentFamily) : undefined;
-  return { investigation, policy };
+  return { investigation, policy, world, lotId };
 }
 
 export async function setContainment(
@@ -64,6 +58,7 @@ export async function setContainment(
   const opened = await openForIssue(issueId, deps);
   if (!opened) return { ok: false, reason: 'NO_INVESTIGATION' };
   if (!opened.policy || !canHold(opened.policy, accountId)) return { ok: false, reason: 'NOT_ALLOWED' };
+  if (!(await seesEveryUnitIssue(deps, opened.world, opened.lotId))) return { ok: false, reason: 'NOT_VISIBLE' };
 
   const owner = randomUUID();
   const got = await deps.acquireLock(opened.investigation.investigationId, owner, deps.nowMs());
@@ -99,6 +94,7 @@ export async function setSafetyDecision(
   if (!opened.policy || accountId !== opened.policy.safetyReviewerAccountId) {
     return { ok: false, reason: 'NOT_ALLOWED' };
   }
+  if (!(await seesEveryUnitIssue(deps, opened.world, opened.lotId))) return { ok: false, reason: 'NOT_VISIBLE' };
 
   const owner = randomUUID();
   const got = await deps.acquireLock(opened.investigation.investigationId, owner, deps.nowMs());

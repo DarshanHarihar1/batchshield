@@ -1,4 +1,4 @@
-import { EVIDENCE_LABEL } from './explain';
+import { EVIDENCE_LABEL, STATE_TEXT } from './explain';
 import type { EvidenceKey, Lot, Policy, SignalCalculation, Unit, UnitDecision, UnitState } from './types';
 
 export interface BriefFacts {
@@ -35,13 +35,6 @@ export interface BriefFacts {
 const DAY_MS = 86_400_000;
 
 const UNIT_STATES: readonly UnitState[] = ['ELIGIBLE', 'EXCLUDED', 'NOT_COVERED', 'NEEDS_EVIDENCE'];
-
-const STATE_TEXT: Record<UnitState, string> = {
-  ELIGIBLE: 'eligible for field repair',
-  EXCLUDED: 'excluded from kit routing (stays in safety scope)',
-  NOT_COVERED: 'not covered',
-  NEEDS_EVIDENCE: 'needs evidence',
-};
 
 export function buildBriefFacts(
   lot: Lot,
@@ -116,8 +109,9 @@ export function buildBriefFacts(
 export function templateBrief(actionId: string, facts: BriefFacts): string {
   const multiplier = facts.multiplier === null ? 'n/a' : facts.multiplier.toFixed(1);
   const expected = facts.expectedCount === null ? 'n/a' : facts.expectedCount.toFixed(2);
-  const scope = facts.unitsInScope.map(unit => `${unit.serial} (${unit.state})`).join(', ');
+  const scope = facts.unitsInScope.map(unit => `${unit.serial} (${STATE_TEXT[unit.state]})`).join(', ');
   const count = facts.unitsInScope.length;
+  const noun = count === 1 ? 'unit' : 'units';
   const policyLine = facts.policy
     ? `Policy: ${facts.policy.title} (revision ${facts.policy.revision}) · remedy kit ${facts.policy.kitSku} · routing notes need approval in BatchShield.`
     : 'No active policy for this component.';
@@ -130,13 +124,16 @@ export function templateBrief(actionId: string, facts: BriefFacts): string {
     `BatchShield brief [BS:${actionId}]`,
     'Suspected lot signal — not a confirmed defect.',
     `Lot ${facts.lotId} · ${facts.product} · ${facts.componentFamily}`,
-    `${facts.n} units reported ${facts.countRuleKey} · ${facts.shippedUnits} shipped · ${multiplier}× expected (expected ${expected} in ${facts.windowDays} days, baseline ${formatBaseline(facts.baselineRatePerWindow)})`,
+    `${facts.n === 1 ? '1 unit' : `${facts.n} units`} reported ${facts.countRuleKey} · ${facts.shippedUnits} shipped · ${multiplier}× expected (expected ${expected} in ${facts.windowDays} days, baseline ${formatBaseline(facts.baselineRatePerWindow)})`,
     `${facts.requests} requests · first report ${formatYmd(facts.firstReportAt)} · threshold crossed by the report on ${formatYmd(facts.thresholdCrossedAt)}`,
     detection,
     `Ship range: ${formatYmd(facts.shipStart)}${shipEnd}`,
   ];
   if (facts.serialRange) lines.push(`Serial range: ${facts.serialRange}`);
-  lines.push(`Units in safety scope (${count}): ${scope}`, `All ${count} units remain in safety scope, including excluded units.`);
+  lines.push(
+    `${count === 1 ? 'Unit' : 'Units'} in safety scope (${count}): ${scope}`,
+    `All ${count} ${noun} ${count === 1 ? 'remains' : 'remain'} in safety scope, including excluded units.`,
+  );
   for (const unit of facts.units) {
     const missing = unit.missing.map(key => EVIDENCE_LABEL[key]).join(', ');
     lines.push(`${unit.serial} · ${STATE_TEXT[unit.state]} · missing: ${missing || 'none'}`);

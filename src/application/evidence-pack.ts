@@ -90,11 +90,12 @@ export type EvidencePackResult =
 
 const PARTIAL = 'Partial view: the pack needs every request in the lot';
 
-/** Quote commas, quotes, and newlines. Prefix a leading = + - or @ so a spreadsheet does not run it. */
+/** Quote commas, quotes, and newlines. Prefix = + - or @, including after space, tab, or CR. */
 export function csvCell(value: string): string {
-  let text = value;
-  const first = text.charAt(0);
-  if (first && FORMULA.has(first)) text = `'${text}`;
+  const lead = value.match(/^[\t\r\n ]*/)?.[0] ?? '';
+  const rest = value.slice(lead.length);
+  const first = rest.charAt(0);
+  const text = first && FORMULA.has(first) ? `${lead}'${rest}` : value;
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }

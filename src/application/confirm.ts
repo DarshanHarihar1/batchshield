@@ -10,9 +10,11 @@ import {
   type EvidenceValue,
 } from '../core/index';
 import type { AppDeps } from './deps';
-import { loadWorld, recompute } from './recompute';
+import { loadWorld, lotIdForIssue, recompute, type World } from './recompute';
 
 const CONFIRM_SOURCES = new Set<EvidenceSource>(['AGENT_CONFIRMED', 'TECH_INSPECTION', 'DEVICE_LOG']);
+const SERIAL_RE = /^[A-Z0-9-]{2,40}$/;
+const SOURCE_REF_LIMIT = 500;
 const BOOLEAN_KEYS = new Set<EvidenceKey>(['INSTALLER_CERTIFIED', 'PHYSICAL_DAMAGE', 'REPLACEMENT_SHIPPED']);
 const RECOMPUTE_BUDGET_MS = 15_000; // resolver cap is 25 s
 
@@ -41,13 +43,13 @@ async function parseInput(
   }
   let sourceRef: string | undefined;
   if (input.sourceRef !== undefined) {
-    if (typeof input.sourceRef !== 'string') return { ok: false, error: 'BAD_VALUE' };
+    if (typeof input.sourceRef !== 'string' || input.sourceRef.length > SOURCE_REF_LIMIT) return { ok: false, error: 'BAD_VALUE' };
     if (input.sourceRef.length > 0) sourceRef = input.sourceRef;
   }
   const source = input.source as EvidenceSource;
   if (input.key === 'SERIAL') {
     const serial = normalizeSerial(input.value);
-    if (!serial) return { ok: false, error: 'BAD_VALUE' };
+    if (!serial || !SERIAL_RE.test(serial)) return { ok: false, error: 'BAD_VALUE' };
     return { ok: true, key: input.key, value: serial, source, ...(sourceRef ? { sourceRef } : {}) };
   }
   if (input.key === 'FAULT_CODE') {
@@ -96,8 +98,35 @@ async function openInvestigationId(deps: AppDeps, lotId: string): Promise<string
   return found?.investigationId;
 }
 
+async function viewerMayConfirm(
+  input: { issueId: string; viewerIssueId?: string },
+  deps: AppDeps,
+  world: World,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (input.viewerIssueId === undefined) return { ok: true };
+  if (!input.viewerIssueId) return { ok: false, error: 'NO_ISSUE' };
+  if (!(await deps.canSeeIssue(input.issueId))) return { ok: false, error: 'NOT_VISIBLE' };
+  const targetLot = lotIdForIssue(world, input.issueId);
+  if (!targetLot) return { ok: false, error: 'NOT_VISIBLE' };
+  let sameLot = lotIdForIssue(world, input.viewerIssueId) === targetLot;
+  if (!sameLot) {
+    const openId = await openInvestigationId(deps, targetLot);
+    const investigation = openId ? await deps.getInvestigation(openId) : undefined;
+    sameLot = investigation?.investigationIssueId === input.viewerIssueId
+      || investigation?.safetyIssueId === input.viewerIssueId;
+  }
+  if (!sameLot) return { ok: false, error: 'NOT_VISIBLE' };
+  const unit = world.units.find((item) => item.issueIds.includes(input.issueId));
+  if (unit) {
+    const visible = await deps.visibleIssueIds([...unit.issueIds]);
+    if (!unit.issueIds.every((id) => visible.has(id))) return { ok: false, error: 'NOT_VISIBLE' };
+  }
+  // ponytail: evidence is about a request the viewer can see; a partial view of the lot does not block it.
+  return { ok: true };
+}
+
 export async function confirmEvidence(
-  input: { issueId: string; key: unknown; value: unknown; source: unknown; sourceRef?: unknown },
+  input: { issueId: string; key: unknown; value: unknown; source: unknown; sourceRef?: unknown; viewerIssueId?: string },
   accountId: string,
   deps: AppDeps,
 ): Promise<ConfirmResult> {
@@ -110,6 +139,8 @@ export async function confirmEvidence(
   const seen = await loadWorld(deps, deps.nowMs());
   if (!seen) return { ok: false, error: 'NO_CONFIG' };
   if (!seen.units.some((unit) => unit.issueIds.includes(input.issueId))) return { ok: false, error: 'NO_UNIT' };
+  const scope = await viewerMayConfirm(input, deps, seen);
+  if (!scope.ok) return scope;
 
   let evidenceId = '';
   let previous: EvidenceValue[] = [];
