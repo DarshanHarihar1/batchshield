@@ -64,6 +64,7 @@ export type DemoRunProgress = {
   ready: boolean;
   investigationKey?: string;
   safetyReviewKey?: string;
+  confirmed?: number;
   error?: string;
 };
 
@@ -239,16 +240,20 @@ export async function advanceDemoRun(
   if (later('confirm')) return progress(record, 'confirm');
 
   const byN = new Map(record.created.map((item) => [item.n, item]));
+  let confirmed = 0;
   for (const spec of DEMO_CONFIRMATIONS) {
     if (deps.nowMs() + CONFIRM_BUDGET_MS >= input.deadlineMs) {
       await rememberOpened(record, deps);
       await deps.putDemoRun(record);
-      return progress(record, 'confirm');
+      return { ...progress(record, 'confirm'), confirmed };
     }
     const created = byN.get(spec.n);
     if (!created) return progress(record, 'confirm', { error: `request ${spec.n} was not created` });
     const extra = await deps.listExtraEvidence();
-    if (already(extra, created.issueId, spec.key, spec.value)) continue;
+    if (already(extra, created.issueId, spec.key, spec.value)) {
+      confirmed += 1;
+      continue;
+    }
     const result = await confirmEvidence({
       issueId: created.issueId,
       key: spec.key,
@@ -260,6 +265,7 @@ export async function advanceDemoRun(
       await deps.putDemoRun(record);
       return progress(record, 'confirm', { error: result.error });
     }
+    confirmed += 1;
   }
   addStep(record, 'confirm');
   await rememberOpened(record, deps);

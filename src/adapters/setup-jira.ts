@@ -31,9 +31,17 @@ function parseBody(text: string): unknown {
 
 function errorDetail(body: unknown): string {
   if (!isRecord(body)) return '';
-  const messages = body.errorMessages;
-  if (!Array.isArray(messages)) return '';
-  return messages.filter((item): item is string => typeof item === 'string').join('; ');
+  const parts: string[] = [];
+  if (Array.isArray(body.errorMessages)) {
+    parts.push(...body.errorMessages.filter((item): item is string => typeof item === 'string'));
+  }
+  if (typeof body.errorMessage === 'string') parts.push(body.errorMessage);
+  if (isRecord(body.errors)) {
+    for (const [field, text] of Object.entries(body.errors)) {
+      if (typeof text === 'string') parts.push(`${field}: ${text}`);
+    }
+  }
+  return parts.join('; ');
 }
 
 function idOf(value: unknown): string {
@@ -315,18 +323,23 @@ export async function createCustomerRequest(draft: CustomerRequestDraft): Promis
   const got = await call('user', 'POST', route`/rest/servicedeskapi/request`, {
     serviceDeskId: draft.serviceDeskId,
     requestTypeId: draft.requestTypeId,
-    requestFieldValues: {
-      summary: draft.summary,
-      description: draft.description,
-      labels: draft.labels,
-      ...draft.fields,
-    },
+    // The request type exposes only Summary; its intake form carries the rest. Set them by issue edit.
+    requestFieldValues: { summary: draft.summary },
   });
   if (!ok(got.status)) throw fail(got.status, got.body);
   if (!isRecord(got.body)) throw new Error('Jira request create returned no issue');
   const id = idOf(got.body.issueId) || idOf(got.body.id);
   const key = typeof got.body.issueKey === 'string' ? got.body.issueKey : typeof got.body.key === 'string' ? got.body.key : '';
   if (!id || !key) throw new Error('Jira request create returned no issue');
+  const description = {
+    type: 'doc',
+    version: 1,
+    content: draft.description.split('\n').map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+  };
+  const edited = await call('user', 'PUT', route`/rest/api/3/issue/${id}`, {
+    fields: { description, labels: draft.labels, ...draft.fields },
+  });
+  if (!ok(edited.status)) throw fail(edited.status, edited.body);
   return { id, key };
 }
 

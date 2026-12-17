@@ -124,7 +124,7 @@ export function buildDemoSeed(nowIso: string, accountId: string): { lots: Lot[];
     revision: '2.1',
     status: 'ACTIVE' as const,
     reviewDueAt: shift(nowIso, 120),
-    sopTitle: 'Relay Fault Field Repair 2.1',
+    sopTitle: 'Relay Fault Field Repair',
     componentFamily: 'relay-module',
     coveredFaultCodes: ['E-RLY-07'],
     requiredEvidence: [...EVIDENCE_KEYS],

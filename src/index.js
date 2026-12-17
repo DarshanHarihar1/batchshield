@@ -178,6 +178,12 @@ setupOnly('bsDemoRun', async ({ payload, context }) => {
   }, buildDemoDeps());
 });
 
+setupOnly('bsDemoState', async () => {
+  const run = await getDemoRun();
+  if (!run || run.cleanedAt) return { done: 0, ready: false };
+  return { done: run.created.length, ready: run.steps.includes('ready') };
+});
+
 setupOnly('bsDemoCleanup', async () => {
   const started = Date.now();
   return cleanupDemoRun({ deadlineMs: started + DEMO_BUDGET_MS }, buildDemoDeps());

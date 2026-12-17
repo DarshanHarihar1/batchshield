@@ -81,6 +81,14 @@ const App = () => {
         if (!live) return;
         setRovoNote('Rovo status is unknown. Without Rovo the panel still works; the agent needs Rovo.');
       });
+    invoke('bsDemoState')
+      .then((state) => {
+        if (!live || !state) return;
+        setDemoProgress(`${state.done} of 8 requests`);
+        if (state.ready) setDemoStatus('Demo ready');
+        else if (state.done > 0) setDemoStatus('Demo run started. Start or resume demo run to finish it.');
+      })
+      .catch(() => {});
     refreshLists().catch((error) => {
       if (live) setStatus(errorText(error));
     });
@@ -159,7 +167,13 @@ const App = () => {
     setSafetyReviewKey('');
     let last = '';
     for (let i = 0; i < 40; i++) {
-      const result = await invoke('bsDemoRun', { projectKey });
+      let result;
+      try {
+        result = await invoke('bsDemoRun', { projectKey });
+      } catch (error) {
+        setDemoStatus(`Demo run stopped: ${errorText(error)}`);
+        return;
+      }
       const done = result && typeof result.done === 'number' ? result.done : 0;
       const total = result && typeof result.total === 'number' ? result.total : 8;
       const step = result && typeof result.step === 'string' ? result.step : '';
@@ -175,7 +189,8 @@ const App = () => {
         await refreshLists();
         return;
       }
-      const stamp = `${step}:${done}`;
+      const confirmed = result && typeof result.confirmed === 'number' ? result.confirmed : 0;
+      const stamp = `${step}:${done}:${confirmed}`;
       if (stamp === last) {
         setDemoStatus('Demo run made no progress. Start or resume demo run again.');
         return;
@@ -189,7 +204,13 @@ const App = () => {
   const cleanDemo = () => run(async () => {
     let cleaned = false;
     for (let i = 0; i < 40; i++) {
-      const result = await invoke('bsDemoCleanup');
+      let result;
+      try {
+        result = await invoke('bsDemoCleanup');
+      } catch (error) {
+        setDemoStatus(`Cleanup stopped: ${errorText(error)}`);
+        return;
+      }
       if (result && result.already) {
         setDemoStatus(cleaned ? 'Demo run cleaned up' : 'Demo run was already cleaned up');
         setDemoProgress('0 of 8 requests');
