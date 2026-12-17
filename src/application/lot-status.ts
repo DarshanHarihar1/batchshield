@@ -241,12 +241,12 @@ export async function lotStatus(input: { lotId?: string }, deps: AppDeps): Promi
       lots.push(lot);
       continue;
     }
+    const facts = await investigationWords(deps, lot.lotId);
     const spoken: SpokenLot = {
       ...lot,
       status: signalWords(lot.status),
-      proposalStatus: planColumnLabel(lot.proposalStatus, false),
+      proposalStatus: planColumnLabel(lot.proposalStatus, facts?.applied ?? false),
     };
-    const facts = await investigationWords(deps, lot.lotId);
     if (facts) {
       spoken.containment = facts.containment;
       if (facts.safetyDecision) spoken.safetyDecision = facts.safetyDecision;
@@ -282,12 +282,13 @@ export async function canSeeSafety(deps: AppDeps, investigation: { safetyIssueId
 async function investigationWords(
   deps: AppDeps,
   lotId: string,
-): Promise<{ containment: HoldWords; safetyDecision?: SafetyWords } | undefined> {
+): Promise<{ containment: HoldWords; safetyDecision?: SafetyWords; applied: boolean } | undefined> {
   const investigationId = await deps.getOpenInvestigationId(lotId);
   const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
   const investigation = stored && stored.status === 'OPEN' ? stored : undefined;
   if (!investigation) return undefined;
   return {
+    applied: appliedGuidance(investigation),
     containment: containmentFacts(investigation.containment),
     ...(await canSeeSafety(deps, investigation) ? { safetyDecision: safetyFacts(investigation.safetyDecision) } : {}),
   };

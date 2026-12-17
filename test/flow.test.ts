@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { S } from './core/fixture';
 import { approve, continueExecution } from '../src/application/approve';
+import { lotStatus } from '../src/application/lot-status';
 import { confirmEvidence } from '../src/application/confirm';
 import type { AppDeps } from '../src/application/deps';
 import { recompute, type Snapshot } from '../src/application/recompute';
@@ -106,6 +107,9 @@ describe('§12 seed through forge', () => {
       expect(comment.body).toContain(`[BS:${route?.actionId}]`);
     }
     expect(h.approvals.size).toBe(1);
+    const status = await lotStatus({ lotId: 'B26-09' }, h.deps);
+    const lot = status.lots[0];
+    expect(lot && 'proposalStatus' in lot ? lot.proposalStatus : '').toBe('Applied');
   });
 
   it('recompute and approving again adds no comments', async () => {
