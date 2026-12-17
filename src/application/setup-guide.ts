@@ -19,7 +19,7 @@ export const PORTAL_TRY_CHANGE =
 export const LOTS_IMPORT_NOTE = 'The demo loads sample lots. Importing replaces them.';
 
 export type PortalDesk =
-  | { serviceDeskId: string; requestTypeId: string }
+  | { serviceDeskId: string; requestTypeId: string; portalId?: string }
   | { error: string };
 
 export type PortalRequest = {
@@ -50,7 +50,7 @@ export async function loadPortalRequest(
     return { ...copy, error: message || 'The portal form is not available yet.' };
   }
   if ('error' in desk) return { ...copy, error: desk.error };
-  const url = portalRequestPath(desk.serviceDeskId, desk.requestTypeId);
+  const url = portalRequestPath(desk.portalId ?? desk.serviceDeskId, desk.requestTypeId);
   if (!url) return { ...copy, error: 'The portal form is not available yet.' };
   return { ...copy, url };
 }

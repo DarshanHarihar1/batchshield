@@ -93,3 +93,11 @@ describe('setup guide', () => {
     expect(badIds.error).toBe('The portal form is not available yet.');
   });
 });
+
+describe('portal link id', () => {
+  it('uses the portal id when it differs from the service desk id', async () => {
+    const { loadPortalRequest } = await import('../src/application/setup-guide');
+    const got = await loadPortalRequest('RMA', { serviceDesk: async () => ({ serviceDeskId: '7', requestTypeId: '4', portalId: '3' }) });
+    expect(got.url).toBe('/servicedesk/customer/portal/3/create/4');
+  });
+});

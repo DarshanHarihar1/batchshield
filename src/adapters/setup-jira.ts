@@ -185,14 +185,14 @@ export async function readServiceDesk(projectKey: string): Promise<DeskInfo | nu
 
 export async function serviceDeskForDemo(
   projectKey: string,
-): Promise<{ serviceDeskId: string; requestTypeId: string } | { error: string }> {
+): Promise<{ serviceDeskId: string; requestTypeId: string; portalId?: string } | { error: string }> {
   const desk = await readServiceDesk(projectKey);
   if (!desk) return { error: `Could not read the service desk for ${projectKey}` };
   if (!desk.serviceDesk || !desk.serviceDeskId) return { error: `${projectKey} is not a service desk` };
   const match = desk.requestTypes.find((type) => type.name === RMA_REQUEST_TYPE_NAME);
   if (!match) return { error: `Request type ${RMA_REQUEST_TYPE_NAME} was not found` };
-  // Portal URLs use the portal id, which can differ from the service desk id.
-  return { serviceDeskId: match.portalId ?? desk.serviceDeskId, requestTypeId: match.id };
+  // Portal URLs use the portal id, which can differ from the service desk id; request creation uses the service desk id.
+  return { serviceDeskId: desk.serviceDeskId, requestTypeId: match.id, ...(match.portalId ? { portalId: match.portalId } : {}) };
 }
 
 function screenIdsOf(body: unknown): string[] {
