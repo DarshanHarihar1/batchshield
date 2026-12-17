@@ -48,7 +48,7 @@ export function decideUnit(unit: Unit, lot: Lot | undefined, policy: Policy | un
     }
   }
 
-  // Unknown or unconfirmed warranty does not block. Goodwill is off unless the policy says so.
+  // Warranty comes from the request (an agent can correct the field). Unknown does not block. Goodwill is off unless the policy says so.
   if (unit.inWarranty === false && policy?.allowGoodwill !== true) {
     return { ...base, state: 'NOT_COVERED', reasonCodes: ['OUT_OF_WARRANTY'] };
   }
