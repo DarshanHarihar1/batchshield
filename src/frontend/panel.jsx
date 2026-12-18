@@ -381,6 +381,12 @@ function signalLine(signal) {
   return `${reported} · ${formatCount(signal.shippedUnits)} shipped · ${expected}`;
 }
 
+function baselineLine(signal) {
+  if (!signal || typeof signal.expectedCount !== 'number' || !signal.windowDays) return '';
+  const expected = signal.expectedCount < 10 ? (Math.round(signal.expectedCount * 10) / 10).toString() : formatCount(Math.round(signal.expectedCount));
+  return `At this lot's normal failure rate, about ${expected} ${expected === '1' ? 'report was' : 'reports were'} expected in ${formatCount(signal.windowDays)} days.`;
+}
+
 function lotLine(view) {
   const signal = view && view.signal;
   if (!signal || !signal.lotId) return '';
@@ -1061,11 +1067,17 @@ function Investigation({
   const review = day(view.reviewDueAt);
   return (
     <Stack space="space.300">
+      {view.nextStep ? (
+        <SectionMessage appearance="information" title="Next step">
+          <Text>{view.nextStep}</Text>
+        </SectionMessage>
+      ) : null}
       <Card title="Signal">
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <Lozenge appearance={signalAppearance(view.signal.status)}>{signalLabel(view.signal.status)}</Lozenge>
           <Text>{signalLine(view.signal)}</Text>
         </Inline>
+        {baselineLine(view.signal) ? <Text>{baselineLine(view.signal)}</Text> : null}
         {when(view.signal.firstReportAt) ? <Fact label="First report">{when(view.signal.firstReportAt)}</Fact> : null}
         {when(view.signal.thresholdCrossedAt) ? <Fact label="Threshold crossed">{when(view.signal.thresholdCrossedAt)}</Fact> : null}
         <Text>{`All ${formatCount(view.signal.n)} units remain in the safety scope.`}</Text>
@@ -1110,7 +1122,7 @@ function Investigation({
       </Card>
 
       <ContainmentSection
-        key={`hold-${noteToken}-${view.containment ? view.containment.status : 'none'}-${view.containment && view.containment.cutIn ? view.containment.cutIn.setAt : 'none'}`}
+        key={`hold-${noteToken}-${view.containment ? view.containment.status : 'none'}-${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${view.containment && view.containment.cutIn ? view.containment.cutIn.setAt : 'none'}`}
         containment={view.containment}
         canEdit={view.containment && view.containment.canSet === true}
         noteKey={`${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${view.containment && view.containment.cutIn ? view.containment.cutIn.setAt : 'none'}-${noteToken}`}
@@ -1227,56 +1239,14 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
       {containment.status === 'NONE' ? (
         <Text>No hold is set. Later requests from this lot stay on the normal route until someone sets a hold.</Text>
       ) : null}
-      {containment.note ? <Text>{containment.note}</Text> : null}
+      {containment.note ? <Text>{`Note: ${containment.note}`}</Text> : null}
       {containment.setAt ? <Text>{recordedLine(containment)}</Text> : null}
       {holdActive(containment) ? <Text>{newReportsLine(containment.newReports)}</Text> : null}
       {typeof containment.escapeReports === 'number' ? <Text>{escapeReportsLine(containment.escapeReports)}</Text> : null}
       {cut && cut.fromSerial && !canEdit ? <Text>{cutInLine(cut)}</Text> : null}
-      {canEdit && onCutIn ? (
-        <Stack space="space.100">
-          <Text weight="medium">Fix cut-in: first fixed serial</Text>
-          <Label labelFor="bs-cut-in-serial">First fixed serial</Label>
-          <Textfield
-            id="bs-cut-in-serial"
-            key={`cut-serial-${noteKey || 'none'}`}
-            defaultValue={cut && cut.fromSerial ? cut.fromSerial : ''}
-            isDisabled={busy}
-            onChange={(event) => setSerial(readValue(event))}
-          />
-          <Label labelFor="bs-cut-in-date">Date</Label>
-          <Textfield
-            id="bs-cut-in-date"
-            key={`cut-date-${noteKey || 'none'}`}
-            defaultValue={cut && cut.effectiveAt ? String(cut.effectiveAt).slice(0, 10) : ''}
-            isDisabled={busy}
-            onChange={(event) => setCutDate(readValue(event))}
-          />
-          <Label labelFor="bs-cut-in-note">Note</Label>
-          <Textfield
-            id="bs-cut-in-note"
-            key={`cut-note-${noteKey || 'none'}`}
-            defaultValue={cut && cut.note ? cut.note : ''}
-            isDisabled={busy}
-            onChange={(event) => setCutNote(readValue(event))}
-          />
-          <Inline space="space.100">
-            <Button
-              appearance="primary"
-              isDisabled={busy}
-              onClick={() => onCutIn({
-                fromSerial: serial,
-                ...(cutDate.trim() ? { effectiveAt: cutDate.trim() } : {}),
-                note: cutNote,
-              })}
-            >
-              Save
-            </Button>
-            <Button isDisabled={busy} onClick={() => onCutIn({ clear: true })}>Clear</Button>
-          </Inline>
-        </Stack>
-      ) : null}
       {cert ? (
-        <Stack space="space.050">
+        <Stack space="space.100">
+          <Text weight="bold">Hold check</Text>
           <Inline space="space.100" alignBlock="center">
             <Lozenge appearance={cert.complete && cert.minimal ? 'success' : 'moved'}>
               {cert.complete ? (cert.minimal ? 'Certified' : 'Over-held') : 'Gap'}
@@ -1284,15 +1254,22 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
             <Text>{cert.headline}</Text>
           </Inline>
           {cert.fixNote ? <Text>{cert.fixNote}</Text> : null}
-          {(cert.gaps || []).map((line, index) => <Text key={`gap-${index}`}>{line}</Text>)}
-          {(cert.overHolds || []).map((line, index) => <Text key={`over-${index}`}>{line}</Text>)}
+          {(cert.gaps || []).length + (cert.overHolds || []).length > 0 ? (
+            <SectionMessage appearance="warning" title={(cert.gaps || []).length > 0 ? 'Not held yet' : 'Held without a tie to the suspect batch'}>
+              {(cert.gaps || []).map((line, index) => <Text key={`gap-${index}`}>{line}</Text>)}
+              {(cert.overHolds || []).map((line, index) => <Text key={`over-${index}`}>{line}</Text>)}
+            </SectionMessage>
+          ) : null}
+          {(cert.required || []).length > 0 ? <Text weight="medium">Must be held</Text> : null}
           {(cert.required || []).map((line, index) => <Text key={`need-${index}`}>{line}</Text>)}
-          {(cert.held || []).map((line, index) => <Text key={`held-${index}`}>{`Held: ${line}`}</Text>)}
-          {cert.gapReason ? <Text>{`Reason for the gap: ${cert.gapReason}`}</Text> : null}
+          {(cert.held || []).length > 0 ? <Text weight="medium">Held now</Text> : null}
+          {(cert.held || []).map((line, index) => <Text key={`held-${index}`}>{line}</Text>)}
+          {cert.gapReason ? <Text>{`Reason given for the gap: ${cert.gapReason}`}</Text> : null}
         </Stack>
       ) : null}
       {canEdit ? (
         <Stack space="space.100">
+          <Text weight="bold">Change the hold</Text>
           <Label labelFor="bs-hold-status">Hold</Label>
           <Select
             id="bs-hold-status"
@@ -1392,6 +1369,50 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
             : 'Only the approver, the investigation owner, or the safety reviewer can change the hold.'}
         </Text>
       )}
+      {canEdit && onCutIn ? (
+        <Stack space="space.100">
+          <Text weight="bold">Fix cut-in</Text>
+          <Text>Record the first serial built with the fix. Reports from units built after it show whether the fix held.</Text>
+          <Label labelFor="bs-cut-in-serial">First fixed serial</Label>
+          <Textfield
+            id="bs-cut-in-serial"
+            key={`cut-serial-${noteKey || 'none'}`}
+            defaultValue={cut && cut.fromSerial ? cut.fromSerial : ''}
+            isDisabled={busy}
+            onChange={(event) => setSerial(readValue(event))}
+          />
+          <Label labelFor="bs-cut-in-date">Date</Label>
+          <Textfield
+            id="bs-cut-in-date"
+            key={`cut-date-${noteKey || 'none'}`}
+            defaultValue={cut && cut.effectiveAt ? String(cut.effectiveAt).slice(0, 10) : ''}
+            isDisabled={busy}
+            onChange={(event) => setCutDate(readValue(event))}
+          />
+          <Label labelFor="bs-cut-in-note">Note</Label>
+          <Textfield
+            id="bs-cut-in-note"
+            key={`cut-note-${noteKey || 'none'}`}
+            defaultValue={cut && cut.note ? cut.note : ''}
+            isDisabled={busy}
+            onChange={(event) => setCutNote(readValue(event))}
+          />
+          <Inline space="space.100">
+            <Button
+              appearance="primary"
+              isDisabled={busy}
+              onClick={() => onCutIn({
+                fromSerial: serial,
+                ...(cutDate.trim() ? { effectiveAt: cutDate.trim() } : {}),
+                note: cutNote,
+              })}
+            >
+              Save
+            </Button>
+            <Button isDisabled={busy} onClick={() => onCutIn({ clear: true })}>Clear</Button>
+          </Inline>
+        </Stack>
+      ) : null}
     </Card>
   );
 }
@@ -1492,9 +1513,9 @@ function PlanSection({ view, busy, showDetails, onToggleDetails, onApprove, onCo
         <Text key={action.actionId}>{action.sentence}</Text>
       )) : (
         <Text>
-          {String(view.headline || '').includes('No routing actions are ready')
-            ? 'When a unit is eligible, the note to approve shows up here.'
-            : 'No routing actions are ready. When a unit is eligible, the note to approve shows up here.'}
+          {String(view.headline || '').includes('Nothing waiting for approval')
+            ? 'Each newly eligible unit adds an action to approve here.'
+            : 'Nothing waiting for approval. Each newly eligible unit adds an action to approve here.'}
         </Text>
       )}
       {view.canApprove ? (

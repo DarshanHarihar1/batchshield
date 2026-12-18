@@ -104,12 +104,12 @@ export function formatSignalNumber(value: number): string {
 /** Panel card. Lot ids are omitted when the viewer cannot see every member lot. */
 export function panelSharedSentence(group: ComponentSignal, lotId: string, countsOnly: boolean): string {
   const expected = group.expectedCount === null ? '0' : formatSignalNumber(group.expectedCount);
-  const times = group.multiplier === null ? '0' : formatSignalNumber(group.multiplier);
+  const times = group.multiplier === null || !Number.isFinite(group.multiplier) ? '0' : (Math.round(group.multiplier * 10) / 10).toString();
   const reports = group.n === 1 ? '1 report' : `${group.n} reports`;
   const head = countsOnly
     ? `Shared part batch: ${group.componentLot} from ${group.supplier}.`
     : `Shared part batch: ${group.componentLot} from ${group.supplier} is in lots ${group.lotIds.join(', ')}.`;
-  let sentence = `${head} ${reports} against ${expected} expected (${times}x), suspected signal.`;
+  let sentence = `${head} ${reports} against ${expected} expected (${times}×), suspected signal.`;
   if (group.atRiskLotIds.includes(lotId)) sentence += ' This lot is not suspicious on its own.';
   return sentence;
 }

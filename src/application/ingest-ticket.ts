@@ -19,6 +19,8 @@ export type IngestDeps = {
   readIssue: (id: string) => Promise<any | null>;
   getTicket: (issueId: string) => Promise<TicketRecord | undefined>;
   putTicket: (record: TicketRecord) => Promise<void>;
+  /** Forgets a stored request whose Jira issue no longer exists. */
+  deleteTicket?: (issueId: string) => Promise<void>;
   gapFill: (
     text: { summary: string; description: string },
     codes: BsConfig['faultCodes'],
@@ -29,6 +31,8 @@ export type IngestDeps = {
 export type IngestResult = {
   outcome: 'STORED' | 'UNCHANGED' | 'REJECTED' | 'NOT_FOUND';
   reason?: string;
+  /** True when a stored request was forgotten because its issue was deleted. */
+  removed?: boolean;
   sourceVersion?: string;
 };
 
@@ -106,7 +110,14 @@ export function toRawTicket(issue: unknown, config: BsConfig): RawTicket {
 
 export async function ingestTicket(issueId: string, deps: IngestDeps): Promise<IngestResult> {
   const issue = await deps.readIssue(issueId);
-  if (!issue) return { outcome: 'NOT_FOUND' };
+  if (!issue) {
+    // readIssue returns null only on 404 as the app, so the issue was deleted.
+    if (deps.deleteTicket && await deps.getTicket(issueId)) {
+      await deps.deleteTicket(issueId);
+      return { outcome: 'NOT_FOUND', removed: true };
+    }
+    return { outcome: 'NOT_FOUND' };
+  }
 
   let raw: RawTicket;
   let first;

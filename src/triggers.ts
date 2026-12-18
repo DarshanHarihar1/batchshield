@@ -1,5 +1,5 @@
 import { gapFill } from './adapters/llm';
-import { getConfig, getTicket, putTicket } from './adapters/kvs';
+import { deleteTicket, getConfig, getTicket, putTicket } from './adapters/kvs';
 import { readIssueForIntake } from './adapters/jira';
 import type { BsConfig } from './application/config';
 import { ingestTicket, type IngestDeps } from './application/ingest-ticket';
@@ -24,6 +24,7 @@ export function intakeDeps(config: BsConfig): IngestDeps {
     readIssue: (id) => readIssueForIntake(id, config),
     getTicket,
     putTicket,
+    deleteTicket,
     gapFill: async (text, codes) => {
       const result = await gapFill(text, codes);
       if (result.ok) return { ok: true, facts: result.facts };
@@ -65,7 +66,7 @@ export async function onIssueEvent(event: IssueEvent | undefined): Promise<void>
       reason: result.reason ?? null,
       ms: Date.now() - started,
     }));
-    if (result.outcome === 'STORED') {
+    if (result.outcome === 'STORED' || result.removed) {
       const now = Date.now();
       await recompute(buildDeps(), { nowMs: now, runAutomatic: true, deadlineMs: started + 22_000 }); // Assumes the 25 s function cap; leftovers resume on the next recompute
     }

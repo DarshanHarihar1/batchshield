@@ -339,6 +339,12 @@ setupOnly('bsReingest', async () => {
     ids.push(...found);
   }
   const deps = intakeDeps(config);
+  // Stored requests whose issue is gone are re-read too, so a deleted request stops counting.
+  const known = new Set(ids.map(String));
+  for (const record of await listTickets()) {
+    const id = record && record.ticket ? String(record.ticket.issueId || '') : '';
+    if (id && !known.has(id)) ids.push(id);
+  }
   for (const id of ids) {
     const result = await ingestTicket(id, deps);
     counts[result.outcome] += 1;

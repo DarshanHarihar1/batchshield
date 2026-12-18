@@ -5,9 +5,9 @@ import { loadWorld, recompute, type Snapshot } from '../src/application/recomput
 import { panelView } from '../src/application/viewer';
 import { harness } from './harness';
 
-const SENTENCE = 'Shared part batch: NC-RLY-2609 from Northline Components is in lots B25-11, B26-09. 6 reports against 1.85 expected (3.2432x), suspected signal.';
+const SENTENCE = 'Shared part batch: NC-RLY-2609 from Northline Components is in lots B25-11, B26-09. 6 reports against 1.85 expected (3.2×), suspected signal.';
 const AT_RISK = `${SENTENCE} This lot is not suspicious on its own.`;
-const COUNTS = 'Shared part batch: NC-RLY-2609 from Northline Components. 6 reports against 1.85 expected (3.2432x), suspected signal.';
+const COUNTS = 'Shared part batch: NC-RLY-2609 from Northline Components. 6 reports against 1.85 expected (3.2×), suspected signal.';
 const AGENT = 'Shared part batch NC-RLY-2609 from Northline Components is in lots B25-11, B26-09: 6 reports against 1.85 expected, 3.2×, suspected signal.';
 const AGENT_COUNTS = 'Shared part batch NC-RLY-2609 from Northline Components: 6 reports against 1.85 expected, 3.2×, suspected signal.';
 

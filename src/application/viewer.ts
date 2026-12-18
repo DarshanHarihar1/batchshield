@@ -208,6 +208,7 @@ export type PanelView =
         requests: number;
         lotId: string;
         product: string;
+        windowDays: number;
       };
       siblings: { lotId: string; n: number; shipped: number; multiplier: number | null; status: string }[];
       counts: { eligible: number; excluded: number; needsEvidence: number; notCovered: number; units: number; requests: number };
@@ -229,6 +230,8 @@ export type PanelView =
       containment: PanelContainment;
       safety?: PanelSafety;
       sharedPart?: PanelShared;
+      /** The single most important thing the viewer can do now. */
+      nextStep: string;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -319,12 +322,12 @@ export function featuredEstimate(
     return { state, estimate: 'proposed', cents: money.proposedCents };
   }
   if (money.underReviewCents > 0) {
-    return { state: 'No routing actions are ready', estimate: 'underReview', cents: money.underReviewCents };
+    return { state: 'Nothing waiting for approval', estimate: 'underReview', cents: money.underReviewCents };
   }
   if (money.confirmedCents > 0) {
-    return { state: 'No routing actions are ready', estimate: 'realised', cents: money.confirmedCents };
+    return { state: 'Nothing waiting for approval', estimate: 'realised', cents: money.confirmedCents };
   }
-  return { state: 'No routing actions are ready', estimate: 'applied', cents: money.appliedCents };
+  return { state: 'Nothing waiting for approval', estimate: 'applied', cents: money.appliedCents };
 }
 
 export function planHeadline(
@@ -647,9 +650,9 @@ async function fullViewOf(
   ]);
   const headline = planHeadline(status, plan.money);
 
-  return {
-    partial: false,
-    state: 'INVESTIGATION',
+  const full = {
+    partial: false as const,
+    state: 'INVESTIGATION' as const,
     busy,
     investigationId: investigation.investigationId,
     investigationKey,
@@ -673,6 +676,7 @@ async function fullViewOf(
       requests: counts.requests,
       lotId: lot.lotId,
       product: lot.product,
+      windowDays: lot.windowDays,
     },
     siblings,
     counts,
@@ -706,6 +710,38 @@ async function fullViewOf(
       ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt, lot, signal.n) }
       : {}),
   };
+  return { ...full, nextStep: nextStepFor(full) };
+}
+
+type NextStepInput = {
+  canApprove: boolean;
+  canContinue: boolean;
+  proposal: { status: 'PENDING' | 'APPROVED_IN_PROGRESS' | 'NONE' };
+  plan: { remedy: readonly unknown[] };
+  counts: { needsEvidence: number };
+  containment: Pick<PanelContainment, 'status' | 'canSet' | 'certificate'>;
+  safety?: Pick<PanelSafety, 'status' | 'canSet'>;
+};
+
+/** One plain sentence: the most important thing this viewer can do now. Safety first, then money, then evidence. */
+export function nextStepFor(view: NextStepInput): string {
+  const cert = view.containment.certificate;
+  if (view.containment.canSet && cert && !cert.complete) {
+    if (view.containment.status === 'NONE') return 'Set a hold. In Containment, Hold the certified scope covers every unit tied to the suspect batch.';
+    const gaps = cert.gaps.length;
+    return `Close the hold gaps. ${gaps === 1 ? '1 group of units is' : `${gaps} groups of units are`} not held yet; see Containment.`;
+  }
+  if (view.canApprove && view.proposal.status === 'PENDING' && view.plan.remedy.length > 0) {
+    const n = view.plan.remedy.length;
+    return `Approve the repair-routing plan: ${n === 1 ? '1 action' : `${n} actions`} waiting.`;
+  }
+  if (view.canContinue) return 'Continue the approved plan. BatchShield checks Jira before each write.';
+  if (view.counts.needsEvidence > 0) {
+    const n = view.counts.needsEvidence;
+    return `Get evidence for ${n === 1 ? '1 unit' : `${n} units`}. Each card under Needs attention has Draft evidence request.`;
+  }
+  if (view.safety?.canSet && view.safety.status === 'NOT_ASSESSED') return 'Record the safety decision in Safety assessment.';
+  return 'Nothing needs you right now. BatchShield rechecks every hour.';
 }
 
 const DAY_MS = 86_400_000;

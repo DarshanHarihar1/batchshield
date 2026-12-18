@@ -64,15 +64,15 @@ describe('panel headline', () => {
 
   it('uses under review, then realised, then applied once nothing is left to route', () => {
     expect(planHeadline('NONE', { ...money, underReviewCents: 50_000, confirmedCents: 10_000 })).toEqual({
-      text: 'No routing actions are ready, under review estimate $500.',
+      text: 'Nothing waiting for approval, under review estimate $500.',
       estimate: 'underReview',
     });
     expect(planHeadline('NONE', { ...money, proposedCents: 0, confirmedCents: 111_050 })).toEqual({
-      text: 'No routing actions are ready, realised estimate $1,110.50.',
+      text: 'Nothing waiting for approval, realised estimate $1,110.50.',
       estimate: 'realised',
     });
     expect(planHeadline('NONE', { ...money, proposedCents: 0 })).toEqual({
-      text: 'No routing actions are ready, applied estimate $1,110.',
+      text: 'Nothing waiting for approval, applied estimate $1,110.',
       estimate: 'applied',
     });
     expect(formatMoney(-50)).toBe('-$0.50');
@@ -343,7 +343,7 @@ describe('screen polish', () => {
       expect(next).toBeGreaterThan(at);
       at = next;
     }
-    expect(panel).toContain("includes('No routing actions are ready')");
+    expect(panel).toContain("includes('Nothing waiting for approval')");
   });
 
   it('reads setup as a numbered checklist and confirms demo cleanup', () => {

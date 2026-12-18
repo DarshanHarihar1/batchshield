@@ -298,3 +298,22 @@ describe('lot status when nothing matches', () => {
     expect((await lotStatus({ serial: 'VH3-B2511-01133' }, h.deps)).lots).toEqual([]);
   });
 });
+
+describe('deleted request', () => {
+  it('forgets a stored request whose issue is gone', async () => {
+    const { ingestTicket } = await import('../src/application/ingest-ticket');
+    const removed: string[] = [];
+    const deps = {
+      config: {} as never,
+      readIssue: async () => null,
+      getTicket: async () => ({ ticket: { issueId: '9' } } as never),
+      putTicket: async () => {},
+      deleteTicket: async (id: string) => { removed.push(id); },
+      gapFill: async () => ({ ok: false as const, error: 'off' }),
+      now: () => '2026-12-19T00:00:00.000Z',
+    };
+    expect(await ingestTicket('9', deps)).toEqual({ outcome: 'NOT_FOUND', removed: true });
+    expect(removed).toEqual(['9']);
+    expect(await ingestTicket('9', { ...deps, getTicket: async () => undefined })).toEqual({ outcome: 'NOT_FOUND' });
+  });
+});
