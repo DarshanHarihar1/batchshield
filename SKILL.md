@@ -48,3 +48,26 @@ Writes or updates the safety assessment brief on the open investigation. Pass `i
 - Drafts are internal. A person sends them.
 - If a tool returns `NOT_VISIBLE`, say the caller cannot see every ticket involved.
 - Never invent numbers, serials, or dates.
+
+## Automation
+
+**Get BatchShield lot status** runs inside a Jira automation rule as the app. Put `{{issue.key}}` in the request key field. The output smart value is `fetchedBatchshieldLotstatus` (the GET verb, the `batchshield` domain, and the `lotstatus` entity).
+
+### Notify when a lot is on hold
+
+1. When an RMA request is created.
+2. Get BatchShield lot status, with request key `{{issue.key}}`.
+3. If `{{fetchedBatchshieldLotstatus.hold}}` does not equal `none`.
+4. Add an internal comment, or notify Slack: `Lot {{fetchedBatchshieldLotstatus.lotId}} is on {{fetchedBatchshieldLotstatus.hold}} hold`.
+
+That comment reads "Lot B26-09 is on quarantine hold" when the lot is B26-09 and the hold is quarantine. `hold` is `none`, `quarantine`, `inspect before use`, or `contained`.
+
+### Explain the units with the agent
+
+This rule needs Rovo.
+
+1. When an RMA request is created.
+2. Use agent BatchShield, with the prompt `Explain the units on {{issue.key}}`.
+3. Add an internal comment with `{{agentResponse}}`.
+
+Agents started by Automation only run read actions, so they explain. Drafting and posting stay a person's click.
