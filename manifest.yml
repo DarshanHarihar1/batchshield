@@ -29,6 +29,18 @@ modules:
         - bs-explain-unit
         - bs-draft-evidence-request
         - bs-safety-brief
+      skills:
+        - lot-investigation
+  rovo:skill:
+    - key: lot-investigation
+      source:
+        dir: skills/lot-investigation
+      dependencies:
+        tools:
+          - bs-lot-status
+          - bs-explain-unit
+          - bs-draft-evidence-request
+          - bs-safety-brief
   rovo:mcp:
     - key: bs-mcp
       name: BatchShield
@@ -97,6 +109,53 @@ modules:
           type: string
           required: false
           description: Lot id, for example B26-09. Uses the open investigation for that lot.
+    - key: bs-auto-lot-status
+      name: Get BatchShield lot status
+      function: act-auto-lot-status
+      actionVerb: GET
+      description: Returns the lot signal, hold, and open investigation for one request. Runs as the app. No serials, unit lists, or money.
+      config:
+        resource: automation-ui
+        render: native
+      inputs:
+        issueKey:
+          title: Request key
+          type: string
+          required: true
+          description: "The request key. In a rule, use {{issue.key}}."
+      outputs:
+        lotId:
+          description: Lot id, when the request resolves to a lot.
+          type: string
+          nullable: true
+        signal:
+          description: suspected, normal, not enough data, or no lot.
+          type: string
+          nullable: false
+        multiplier:
+          description: How many times the baseline this lot is running, when there is enough data.
+          type: number
+          nullable: true
+        hold:
+          description: none, quarantine, inspect before use, or contained.
+          type: string
+          nullable: false
+        investigationKey:
+          description: Key of the open investigation, when there is one.
+          type: string
+          nullable: true
+        summary:
+          description: One sentence of lot-level facts.
+          type: string
+          nullable: false
+      outputContext:
+        entityName: lotstatus
+        outputType: OBJECT
+        outputDomain: batchshield
+  automation:actionProvider:
+    - key: bs-automation
+      actions:
+        - bs-auto-lot-status
   jira:issuePanel:
     - key: bs-panel
       title: BatchShield
@@ -147,6 +206,8 @@ modules:
       handler: agent.draftEvidence
     - key: act-safety-brief
       handler: agent.safetyBrief
+    - key: act-auto-lot-status
+      handler: automation.lotStatus
 app:
   runtime:
     name: nodejs26.x
@@ -218,6 +279,8 @@ resources:
     path: src/frontend/setup.jsx
   - key: lots-ui
     path: src/frontend/lots.jsx
+  - key: automation-ui
+    path: src/frontend/automation.jsx
   - key: static
     path: static
 permissions:

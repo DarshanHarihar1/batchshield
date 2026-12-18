@@ -41,6 +41,40 @@ The agent needs Rovo on the site. Open any RMA request and click **Ask BatchShie
 2. Add the MCP server `https://mcp.atlassian.com/forge/0ddb0864-6b8a-4d2e-83fd-db7c52173824` to your client and sign in.
 3. Ask, for example, "Which lots look suspicious?" or "Explain the units on RMA-4".
 
+## Automation
+
+**Get BatchShield lot status** is a Jira automation action. It runs as the app, with no signed-in user, and returns lot-level facts only: the lot, the signal, the multiplier, the hold, the open investigation key, and one summary sentence. It does not return serials, unit lists, customer details, or money.
+
+In the action's request key field, use `{{issue.key}}`. The form sends that value with `view.submit`, and Automation passes the resolved key to the function as `issueKey`. A blank key returns an `errors` list, which stops the rule and tells the rule owner. An unknown request does not stop the rule: `signal` is `no lot` and the summary says no lot matches.
+
+Forge builds the output smart value from the action verb, the output domain, and the entity name. GET + `batchshield` + `lotstatus` is `fetchedBatchshieldLotstatus`, the same pattern as `fetchedJiraRequirement` in the Forge automation tutorial.
+
+- `{{fetchedBatchshieldLotstatus.lotId}}`
+- `{{fetchedBatchshieldLotstatus.signal}}` is `suspected`, `normal`, `not enough data`, or `no lot`
+- `{{fetchedBatchshieldLotstatus.multiplier}}`
+- `{{fetchedBatchshieldLotstatus.hold}}` is `none`, `quarantine`, `inspect before use`, or `contained`
+- `{{fetchedBatchshieldLotstatus.investigationKey}}`
+- `{{fetchedBatchshieldLotstatus.summary}}`
+
+### Notify when a lot is on hold
+
+1. When an RMA request is created.
+2. Get BatchShield lot status, with request key `{{issue.key}}`.
+3. If `{{fetchedBatchshieldLotstatus.hold}}` does not equal `none`.
+4. Add an internal comment, or notify Slack: `Lot {{fetchedBatchshieldLotstatus.lotId}} is on {{fetchedBatchshieldLotstatus.hold}} hold`.
+
+That comment reads "Lot B26-09 is on quarantine hold" when the lot is B26-09 and the hold is quarantine.
+
+### Explain the units with the agent
+
+This rule needs Rovo.
+
+1. When an RMA request is created.
+2. Use agent BatchShield, with the prompt `Explain the units on {{issue.key}}`.
+3. Add an internal comment with `{{agentResponse}}`.
+
+Agents started by Automation only run read actions, so they explain. Drafting and posting stay a person's click. `bs-draft-evidence-request` and `bs-safety-brief` are create actions, and an agent started by Automation does not run them.
+
 ## How it is built
 
 - `src/core/` — the rules engine: normalising requests, lot resolution, signal detection, unit decisions, plans, and the safety brief. Pure functions with no Forge imports.
