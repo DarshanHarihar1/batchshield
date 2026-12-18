@@ -211,7 +211,7 @@ const App = () => {
   const [policyStatus, setPolicyStatus] = useState('');
   // Text fields and user pickers are uncontrolled (controlled UI Kit fields drop keystrokes); remount them when saved values load.
   const [policyLoads, setPolicyLoads] = useState(0);
-  const [demoProgress, setDemoProgress] = useState('0 of 8 requests');
+  const [demoProgress, setDemoProgress] = useState('0 of 10 requests');
   const [demoStatus, setDemoStatus] = useState('Not started');
   const [investigationKey, setInvestigationKey] = useState('');
   const [safetyReviewKey, setSafetyReviewKey] = useState('');
@@ -279,7 +279,8 @@ const App = () => {
     invoke('bsDemoState')
       .then((state) => {
         if (!live || !state) return;
-        setDemoProgress(`${state.done} of 8 requests`);
+        const total = typeof state.total === 'number' ? state.total : 10;
+        setDemoProgress(`${state.done} of ${total} requests`);
         if (state.ready) {
           setDemoStatus('Demo ready');
           if (live) loadPortal(projectKey);
@@ -416,7 +417,7 @@ const App = () => {
         return;
       }
       const done = result && typeof result.done === 'number' ? result.done : 0;
-      const total = result && typeof result.total === 'number' ? result.total : 8;
+      const total = result && typeof result.total === 'number' ? result.total : 10;
       const step = result && typeof result.step === 'string' ? result.step : '';
       setDemoProgress(`${done} of ${total} requests`);
       if (result && result.error) {
@@ -455,7 +456,7 @@ const App = () => {
       }
       if (result && result.already) {
         setDemoStatus(cleaned ? 'Demo run cleaned up' : 'Demo run was already cleaned up');
-        setDemoProgress('0 of 8 requests');
+        setDemoProgress('0 of 10 requests');
         setInvestigationKey('');
         setSafetyReviewKey('');
         setPortalUrl('');
@@ -570,10 +571,10 @@ const App = () => {
       </Step>
 
       <Step number="3" title="Demo" summary={demoState}>
-        <Text>Loads sample lots and eight labelled requests, then stops so you can look.</Text>
+        <Text>Loads sample lots and ten labelled requests, then stops so you can look.</Text>
         <Text>{demoProgress}</Text>
         {demoStatus === 'Not started' ? (
-          <Text>No demo run yet. Start the demo to load sample lots, eight requests, and an investigation.</Text>
+          <Text>No demo run yet. Start the demo to load sample lots, ten requests, and an investigation.</Text>
         ) : null}
         {demoStatus !== 'Not started' && demoStatus !== 'Demo ready' && !demoTrouble(demoStatus) ? (
           <Text>{demoStatus}</Text>
@@ -589,6 +590,7 @@ const App = () => {
         {demoStatus === 'Demo ready' ? (
           <Stack space="space.100">
             <Text>Demo ready. Open the investigation, then try one request that is not part of the demo.</Text>
+            <Text>To see a fix that did not hold, record the fix from serial VH3-B2609-00420 on a B26-09 request. Unit 00421 then shows as built after the fix.</Text>
             {investigationKey ? (
               <Link href={`/browse/${investigationKey}`}>{`Open investigation ${investigationKey}`}</Link>
             ) : null}

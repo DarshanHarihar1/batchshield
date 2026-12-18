@@ -61,6 +61,27 @@ function formatTimes(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}×` : '';
 }
 
+function formatExpected(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return '0';
+  const nearest = Math.round(amount);
+  if (Math.abs(amount - nearest) <= 1e-9 * Math.max(1, Math.abs(nearest))) return String(nearest);
+  return amount.toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function sharedBatchLine(batch) {
+  const reports = Number(batch.n) === 1 ? '1 report' : `${formatCount(batch.n)} reports`;
+  const times = formatTimes(batch.multiplier);
+  const rate = `${reports} against ${formatExpected(batch.expectedCount)} expected${times ? `, ${times}` : ''}`;
+  const name = `${shown(batch.componentLot, 'Part batch')} from ${shown(batch.supplier, 'the supplier')}`;
+  if (batch.countsOnly) return `${name}. Counts only. ${rate}.`;
+  const lotIds = (batch.lotIds || []).join(', ');
+  const alone = (batch.atRiskLotIds || []).length
+    ? ` ${(batch.atRiskLotIds || []).join(', ')} not suspicious alone.`
+    : '';
+  return `${name}. Lots ${lotIds}. ${rate}.${alone}`;
+}
+
 function shown(value, fallback) {
   if (value === undefined || value === null) return fallback;
   const text = String(value).trim();
@@ -218,6 +239,7 @@ function LotDetail({ row, pack, busy, onDownload }) {
 
 const App = () => {
   const [lots, setLots] = useState([]);
+  const [batches, setBatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -229,6 +251,7 @@ const App = () => {
     invoke('bsLots').then((result) => {
       if (!live) return;
       setLots(result && Array.isArray(result.lots) ? result.lots : []);
+      setBatches(result && Array.isArray(result.sharedBatches) ? result.sharedBatches : []);
     }).catch((err) => {
       if (!live) return;
       setError(plainError(err));
@@ -347,6 +370,17 @@ const App = () => {
           </SectionMessage>
         ) : null}
       </Stack>
+      {!loading && batches.length > 0 ? (
+        <Box xcss={card}>
+          <Stack space="space.100">
+            <Heading as="h2" size="small">Shared part batches</Heading>
+            <Text>Suspected signal, not a confirmed defect.</Text>
+            {batches.map((batch) => (
+              <Text key={`${batch.supplier || ''}\0${batch.componentLot || ''}`}>{sharedBatchLine(batch)}</Text>
+            ))}
+          </Stack>
+        </Box>
+      ) : null}
       <Box xcss={card}>
         <Stack space="space.100">
           <Heading as="h2" size="small">Current lots</Heading>

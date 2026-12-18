@@ -94,7 +94,7 @@ function matchesRule(lot: Lot, unit: Unit): boolean {
  * 165 / 55.00000000000001 is 2.9999999999999996, which is a 3× rate.
  * Snap only when the ratio is already within a billionth of an integer.
  */
-function stableRatio(count: number, expected: number): number {
+export function stableRatio(count: number, expected: number): number {
   const raw = count / expected;
   const nearest = Math.round(raw);
   if (nearest > 0 && Math.abs(raw - nearest) <= 1e-9 * nearest) return nearest;

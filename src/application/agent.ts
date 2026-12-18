@@ -7,6 +7,7 @@ import {
   evidenceSourceText,
   evidenceStatusText,
   explainUnit,
+  routingDecision,
   hashId,
   normalizeSerial,
   templateBrief,
@@ -142,6 +143,7 @@ export type SpokenExplanation = {
   evidence: SpokenEvidence[];
   tickets: string[];
   policy: string | null;
+  note?: string;
 };
 
 type ExplainedUnit = {
@@ -288,12 +290,18 @@ export async function explainUnits(request: AgentRequest, deps: AppDeps): Promis
   const explained: ExplainedUnit[] = [];
   for (const unit of units) {
     const lot = lotOf(world, unit);
-    const decision = decisionOf(world, unit);
-    if (!decision) return { ok: false, reason: 'NO_UNIT' };
+    const stored = decisionOf(world, unit);
+    if (!stored) return { ok: false, reason: 'NO_UNIT' };
+    const lotId = unit.lot.status === 'RESOLVED' ? unit.lot.lotId : undefined;
+    const investigation = lotId ? await openInvestigation(deps, lotId) : undefined;
+    const decision = investigation ? routingDecision(unit, stored, investigation) : stored;
     const policy = lot ? world.policies.get(lot.componentFamily) : undefined;
     const words = await unitWords(deps, world, unit);
+    const explanation = presentExplanation(explainUnit(unit, decision, policy, unitEvidence(world, unit)));
+    const note = await cutInNote(deps, world, investigation, decision.reasonCodes.includes('BUILT_AFTER_FIX'));
+    if (note) explanation.note = note;
     const row: ExplainedUnit = {
-      explanation: presentExplanation(explainUnit(unit, decision, policy, unitEvidence(world, unit))),
+      explanation,
       guidance: words.guidance,
       outcome: words.outcome,
     };
@@ -301,6 +309,19 @@ export async function explainUnits(request: AgentRequest, deps: AppDeps): Promis
     explained.push(row);
   }
   return { ok: true, units: explained };
+}
+
+async function cutInNote(
+  deps: AppDeps,
+  world: World,
+  investigation: Investigation | undefined,
+  escape: boolean,
+): Promise<string | undefined> {
+  const fromSerial = investigation?.cutIn?.fromSerial;
+  if (!fromSerial || !investigation) return undefined;
+  if (escape) return 'Built after the fix — the fix may not have worked.';
+  if (await seesEveryUnitIssue(deps, world, investigation.lotId)) return `Fix cut-in at serial ${fromSerial}.`;
+  return 'A fix cut-in is recorded for this lot.';
 }
 
 function internalLabels(decision: UnitDecision): string[] {
@@ -472,7 +493,18 @@ export async function updateSafetyBrief(
   for (const sibling of siblingLots(world, lot)) {
     if (await seesEveryUnitIssue(deps, world, sibling.lotId)) siblings.push(sibling);
   }
-  const facts = buildBriefFacts(lot, signal, world.units, world.decisions, policy, siblings);
+  const shared = world.componentSignals.find(
+    (item) => item.status === 'SUSPECTED' && item.lotIds.includes(lot.lotId),
+  );
+  const facts = buildBriefFacts(
+    lot,
+    signal,
+    world.units,
+    world.decisions,
+    policy,
+    siblings,
+    shared ? { supplier: shared.supplier, componentLot: shared.componentLot } : undefined,
+  );
   const briefId = hashId('brief', investigation.investigationId, stableFacts(facts));
   const search = await deps.findCommentsByMarker('user', investigation.safetyIssueId, briefId);
   if (!search.complete) return { ok: false, reason: 'UNCONFIRMED' };

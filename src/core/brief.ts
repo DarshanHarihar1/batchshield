@@ -28,6 +28,8 @@ export interface BriefFacts {
   /** Same units as unitsInScope, with evidence gaps and ticket keys. */
   units: { serial: string; state: UnitState; missing: EvidenceKey[]; ticketKeys: string[] }[];
   siblings: { lotId: string; n: number; shippedUnits: number; multiplier: number | null; status: string }[];
+  /** Set when this lot sits in a suspected shared part batch. */
+  sharedPart?: { supplier: string; componentLot: string };
   stateCounts: Record<UnitState, number>;
   policy?: { title: string; revision: string; safetyRelevant: boolean; kitSku: string };
 }
@@ -43,6 +45,7 @@ export function buildBriefFacts(
   decisions: readonly UnitDecision[],
   policy?: Policy,
   siblings: readonly BriefFacts['siblings'][number][] = [],
+  sharedPart?: BriefFacts['sharedPart'],
 ): BriefFacts {
   const unitById = indexBy(units, unit => unit.unitId);
   const decisionById = indexBy(decisions, decision => decision.unitId);
@@ -103,6 +106,7 @@ export function buildBriefFacts(
       kitSku: policy.remedy.kitSku,
     };
   }
+  if (sharedPart) facts.sharedPart = sharedPart;
   return facts;
 }
 
@@ -123,6 +127,9 @@ export function templateBrief(actionId: string, facts: BriefFacts): string {
   const lines = [
     `BatchShield brief [BS:${actionId}]`,
     'Suspected lot signal — not a confirmed defect.',
+    ...(facts.sharedPart
+      ? [`Shared part batch ${facts.sharedPart.componentLot} from ${facts.sharedPart.supplier}. Suspected signal, not a confirmed defect.`]
+      : []),
     `Lot ${facts.lotId} · ${facts.product} · ${facts.componentFamily}`,
     `${facts.n === 1 ? '1 unit' : `${facts.n} units`} reported ${facts.countRuleKey} · ${facts.shippedUnits} shipped · ${multiplier}× expected (expected ${expected} in ${facts.windowDays} days, baseline ${formatBaseline(facts.baselineRatePerWindow)})`,
     `${facts.requests} requests · first report ${formatYmd(facts.firstReportAt)} · threshold crossed by the report on ${formatYmd(facts.thresholdCrossedAt)}`,

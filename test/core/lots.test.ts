@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveLot, validateLots, type Lot } from '../../src/core/index';
+import { resolveLot, serialAtOrAfter, validateLots, type Lot } from '../../src/core/index';
 
 const T = '2026-12-17T12:00:00.000Z';
 
@@ -20,6 +20,21 @@ const lot = (over: Partial<Lot>): Lot => ({
   importedBy: 'admin',
   importedAt: T,
   ...over,
+});
+
+describe('serialAtOrAfter', () => {
+  it('uses the trailing digits and never a lexical fallback', () => {
+    expect(serialAtOrAfter('VH3-B2609-00421', 'VH3-B2609-00420')).toBe(true);
+    expect(serialAtOrAfter('VH3-B2609-00420', 'VH3-B2609-00420')).toBe(true);
+    expect(serialAtOrAfter('VH3-B2609-00419', 'VH3-B2609-00420')).toBe(false);
+    expect(serialAtOrAfter('SN-B10', 'SN-B09')).toBe(true);
+    expect(serialAtOrAfter('SN-B10', 'SN-B9')).toBe(false);
+    expect(serialAtOrAfter('SN-B9', 'SN-B10')).toBe(false);
+    expect(serialAtOrAfter('VH3-B2609-00421', 'SN-B09')).toBe(false);
+    expect(serialAtOrAfter('VH3-B2609-00421', 'vh3-b2609-00420')).toBe(false);
+    expect(serialAtOrAfter('ABC', 'ABC')).toBe(false);
+    expect(serialAtOrAfter('', 'VH3-B2609-00420')).toBe(false);
+  });
 });
 
 describe('lots', () => {

@@ -127,7 +127,7 @@ describe('demo run lock', () => {
     release();
     const done = await first;
     expect(done.ready).toBe(true);
-    expect(h.customers.length).toBe(8);
+    expect(h.customers.length).toBe(10);
     expect(new Set(h.customers.map((request) => request.description)).size).toBe(h.customers.length);
   });
 

@@ -1,11 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import type { Containment, ContainmentStatus, Policy, SafetyDecision, SafetyDecisionStatus } from '../core/index';
+import {
+  normalizeSerial,
+  resolveLot,
+  strictIso,
+  type Containment,
+  type ContainmentStatus,
+  type CutIn,
+  type Policy,
+  type SafetyDecision,
+  type SafetyDecisionStatus,
+} from '../core/index';
 import type { AppDeps } from './deps';
 import { loadWorld, lotIdForIssue, seesEveryUnitIssue, type World } from './recompute';
 
 export type HoldResult =
   | { ok: true }
   | { ok: false; reason: 'NOT_ALLOWED' | 'NOT_VISIBLE' | 'BAD_STATUS' | 'BAD_NOTE' | 'NO_INVESTIGATION' | 'BUSY' };
+
+export type CutInResult =
+  | { ok: true }
+  | { ok: false; reason: 'NOT_ALLOWED' | 'NOT_VISIBLE' | 'BAD_NOTE' | 'NO_INVESTIGATION' | 'BUSY' | 'BAD_SERIAL' | 'BAD_DATE' };
 
 const CONTAINMENT: readonly ContainmentStatus[] = ['NONE', 'QUARANTINE', 'INSPECT_BEFORE_USE', 'CONTAINED'];
 const SAFETY: readonly SafetyDecisionStatus[] = ['NOT_ASSESSED', 'NOT_SAFETY', 'POSSIBLE_REPORTABLE'];
@@ -83,6 +97,64 @@ export async function setContainment(
       ...(noted.note ? { note: noted.note } : {}),
     };
     await deps.putInvestigation({ ...fresh, containment });
+    return { ok: true };
+  } finally {
+    await deps.releaseLock(opened.investigation.investigationId, owner);
+  }
+}
+
+export async function setCutIn(
+  input: { fromSerial?: unknown; effectiveAt?: unknown; note?: unknown; clear?: unknown },
+  issueId: string,
+  accountId: string,
+  deps: AppDeps,
+): Promise<CutInResult> {
+  const clear = input.clear === true;
+  const noted = noteOf(input.note);
+  if (!clear && !noted.ok) return { ok: false, reason: 'BAD_NOTE' };
+
+  let fromSerial = '';
+  let effectiveAt: string | undefined;
+  if (!clear) {
+    fromSerial = typeof input.fromSerial === 'string' ? normalizeSerial(input.fromSerial) ?? '' : '';
+    if (!fromSerial) return { ok: false, reason: 'BAD_SERIAL' };
+    if (input.effectiveAt !== undefined && input.effectiveAt !== null && input.effectiveAt !== '') {
+      const iso = strictIso(input.effectiveAt);
+      if (!iso) return { ok: false, reason: 'BAD_DATE' };
+      effectiveAt = iso;
+    }
+  }
+
+  const opened = await openForIssue(issueId, deps);
+  if (!opened) return { ok: false, reason: 'NO_INVESTIGATION' };
+  if (!opened.policy || !canHold(opened.policy, accountId)) return { ok: false, reason: 'NOT_ALLOWED' };
+  if (!(await seesEveryUnitIssue(deps, opened.world, opened.lotId))) return { ok: false, reason: 'NOT_VISIBLE' };
+  if (!clear) {
+    const resolved = resolveLot({ serial: fromSerial }, opened.world.lots);
+    if (resolved.status !== 'RESOLVED' || resolved.lotId !== opened.lotId) return { ok: false, reason: 'BAD_SERIAL' };
+  }
+
+  const owner = randomUUID();
+  const got = await deps.acquireLock(opened.investigation.investigationId, owner, deps.nowMs());
+  if (got === 'BUSY') return { ok: false, reason: 'BUSY' };
+  try {
+    const fresh = await deps.getInvestigation(opened.investigation.investigationId);
+    if (!fresh || fresh.status !== 'OPEN') return { ok: false, reason: 'NO_INVESTIGATION' };
+    if (clear) {
+      const next = { ...fresh };
+      delete next.cutIn;
+      await deps.putInvestigation(next);
+      return { ok: true };
+    }
+    const cutIn: CutIn = {
+      fromSerial,
+      setBy: accountId,
+      ...(await nameOf(accountId, deps)),
+      setAt: new Date(deps.nowMs()).toISOString(),
+      ...(effectiveAt ? { effectiveAt } : {}),
+      ...(noted.ok && noted.note ? { note: noted.note } : {}),
+    };
+    await deps.putInvestigation({ ...fresh, cutIn });
     return { ok: true };
   } finally {
     await deps.releaseLock(opened.investigation.investigationId, owner);

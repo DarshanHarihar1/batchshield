@@ -316,6 +316,11 @@ describe('screen polish', () => {
     expect(lots).toContain('Proposed ');
     expect(lots).toContain('isFixedSize');
     expect(panel).not.toContain('DynamicTable');
+    expect(panel).toContain('Shared part batch');
+    expect(panel).toContain('Investigation ${link.key}');
+    expect(lots).toContain('Shared part batches');
+    expect(lots).toContain('not suspicious alone');
+    expect(lots).toContain('Suspected signal, not a confirmed defect.');
     expect(panel).toContain('Needs attention');
     expect(panel).toContain('Show all ');
     expect(panel).toContain('Save outcome for ');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { approve } from '../src/application/approve';
 import { explainUnits } from '../src/application/agent';
 import { confirmEvidence } from '../src/application/confirm';
-import { setContainment, setSafetyDecision } from '../src/application/containment';
+import { setContainment, setCutIn, setSafetyDecision } from '../src/application/containment';
 import type { AppDeps } from '../src/application/deps';
 import { buildDemoSeed } from '../src/application/demo-seed';
 import { lotStatus } from '../src/application/lot-status';
@@ -42,6 +42,14 @@ describe('demo seed and lot status fields', () => {
     const previous = seeded.lots.find((lot) => lot.lotId === 'B25-11');
     expect(current).toMatchObject({ supplier: 'Northline Components', componentLot: 'NC-RLY-2609' });
     expect(previous).toMatchObject({ supplier: 'Northline Components', componentLot: 'NC-RLY-2511' });
+    const shared = seeded.lots.find((lot) => lot.lotId === 'B26-10');
+    expect(shared).toMatchObject({
+      product: 'VoltHome Charger Gen-3',
+      serialPrefix: 'VH3-B2610-',
+      shippedUnits: 160,
+      supplier: 'Northline Components',
+      componentLot: 'NC-RLY-2609',
+    });
     for (const lot of LOTS) {
       expect(lot.supplier).toBeUndefined();
       expect(lot.componentLot).toBeUndefined();
@@ -314,6 +322,136 @@ describe('containment and safety decision', () => {
     if (!partial.partial) throw new Error('expected a partial view');
     expect(partial.containment).toMatchObject({ status: 'QUARANTINE', newReports: 5 });
     expect(partial.containment && 'canSet' in partial.containment).toBe(false);
+  });
+});
+
+describe('fix cut-in', () => {
+  it('checks who can set it, the serial, the note, the date, and the lock', async () => {
+    const h = harness();
+    await recomputeNow(h.deps);
+    const policy = await h.deps.getActivePolicy('relay-module');
+    if (!policy) throw new Error('missing policy');
+    await h.demo.putPolicy({
+      ...policy,
+      approverAccountId: 'approver',
+      investigationOwnerAccountId: 'owner',
+      safetyReviewerAccountId: 'safety',
+    });
+
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420' }, '20001', 'stranger', h.deps)).toEqual({
+      ok: false,
+      reason: 'NOT_ALLOWED',
+    });
+    expect(await setCutIn({ fromSerial: 'VH3-B2511-01133' }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_SERIAL',
+    });
+    expect(await setCutIn({ fromSerial: '' }, '20001', 'owner', h.deps)).toEqual({ ok: false, reason: 'BAD_SERIAL' });
+    expect(await setCutIn({ fromSerial: '🔌' }, '20001', 'owner', h.deps)).toEqual({ ok: false, reason: 'BAD_SERIAL' });
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420', note: 'x'.repeat(501) }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_NOTE',
+    });
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420', note: 12 }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_NOTE',
+    });
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420', effectiveAt: '2026-02-31' }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_DATE',
+    });
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420' }, 'missing', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'NO_INVESTIGATION',
+    });
+
+    const investigationId = (await h.lot()).investigationId;
+    expect(await h.deps.acquireLock(investigationId, 'tester', h.deps.nowMs())).toBe('ACQUIRED');
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420' }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BUSY',
+    });
+    await h.deps.releaseLock(investigationId, 'tester');
+
+    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold stays' }, '20001', 'approver', h.deps)).toEqual({
+      ok: true,
+    });
+    expect(await setCutIn({
+      fromSerial: '  vh3-b2609-00420 ',
+      effectiveAt: '2026-12-18',
+      note: 'x'.repeat(500),
+    }, '20001', 'safety', h.deps)).toEqual({ ok: true });
+    const stored = await h.lot();
+    expect(stored.cutIn).toMatchObject({
+      fromSerial: 'VH3-B2609-00420',
+      effectiveAt: '2026-12-18T00:00:00.000Z',
+      note: 'x'.repeat(500),
+      setBy: 'safety',
+      setByName: 'Name safety',
+    });
+    expect(stored.containment).toMatchObject({ status: 'QUARANTINE', note: 'Hold stays' });
+
+    h.hidden.add('20005');
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00421' }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'NOT_VISIBLE',
+    });
+    h.hidden.delete('20005');
+
+    expect(await setCutIn({ clear: true, fromSerial: 'nope', note: 'x'.repeat(501) }, '20001', 'owner', h.deps)).toEqual({
+      ok: true,
+    });
+    const cleared = await h.lot();
+    expect(cleared.cutIn).toBeUndefined();
+    expect(cleared.containment).toMatchObject({ status: 'QUARANTINE', note: 'Hold stays' });
+
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420' }, '20001', 'owner', h.deps)).toEqual({ ok: true });
+    await recomputeNow(h.deps);
+    expect((await h.lot()).cutIn?.fromSerial).toBe('VH3-B2609-00420');
+    expect(await h.deps.getOpenInvestigationId('B26-10')).toBeUndefined();
+  });
+
+  it('marks later units as built after the fix and tells a restricted viewer the count only', async () => {
+    const h = harness();
+    await recomputeNow(h.deps);
+    expect(await setCutIn({ fromSerial: 'VH3-B2609-00420' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
+
+    const full = investigationView(await panelView('20001', 'admin', h.deps));
+    expect(full.signal.n).toBe(5);
+    expect(full.containment.escapeReports).toBe(1);
+    const later = full.units.find((unit) => unit.serial === S('00421'));
+    const before = full.units.find((unit) => unit.serial === S('00417'));
+    expect(later).toMatchObject({ state: 'EXCLUDED', reasonCodes: ['BUILT_AFTER_FIX'] });
+    expect(later?.exclusionLabel).toBeUndefined();
+    expect(before?.state).toBe('ELIGIBLE');
+    expect(full.containment.cutIn?.fromSerial).toBe('VH3-B2609-00420');
+
+    const escape = await explainUnits({ issueId: '20005', issueKey: 'RMA-5', accountId: 'admin' }, h.deps);
+    if (!escape.ok) throw new Error('expected an explanation');
+    expect(escape.units[0]?.explanation.note).toBe('Built after the fix — the fix may not have worked.');
+    expect(escape.units[0]?.explanation.rules.join(' ')).toContain('built after the fix');
+    const earlier = await explainUnits({ issueId: '20001', issueKey: 'RMA-1', accountId: 'admin' }, h.deps);
+    if (!earlier.ok) throw new Error('expected an explanation');
+    expect(earlier.units[0]?.explanation.note).toBe('Fix cut-in at serial VH3-B2609-00420.');
+
+    const status = await lotStatus({}, h.deps);
+    expect(status.message).toContain('Fix cut-in at serial VH3-B2609-00420. 1 report from units built after the fix.');
+
+    h.hidden.add('20005');
+    const hidden = await explainUnits({ issueId: '20001', issueKey: 'RMA-1', accountId: 'admin' }, h.deps);
+    if (!hidden.ok) throw new Error('expected an explanation');
+    expect(hidden.units[0]?.explanation.note).toBe('A fix cut-in is recorded for this lot.');
+    expect(JSON.stringify(hidden)).not.toContain('00420');
+    const partialStatus = await lotStatus({}, h.deps);
+    expect(partialStatus.message).toContain('1 report from units built after the fix.');
+    expect(partialStatus.message).not.toContain('VH3-B2609-00420');
+    expect(JSON.stringify(partialStatus)).not.toContain('VH3-B2609-00420');
+
+    const partial = await panelView('20001', 'admin', h.deps);
+    if (!partial.partial) throw new Error('expected a partial view');
+    expect(partial.escapeReports).toBe(1);
+    expect(JSON.stringify(partial)).not.toContain('00420');
+    expect(JSON.stringify(partial)).not.toContain('canSet');
   });
 });
 

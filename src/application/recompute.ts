@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildUnits,
+  componentSignals as groupComponentSignals,
   computeSignal,
   decideUnit,
   makeProposal,
@@ -16,6 +17,7 @@ import {
   type PlannedAction,
   type Policy,
   type Proposal,
+  type ComponentSignal,
   type SignalCalculation,
   type Unit,
   type UnitDecision,
@@ -53,6 +55,7 @@ export type World = {
   decisions: UnitDecision[];
   unresolved: UnresolvedTicket[];
   signals: SignalCalculation[];
+  componentSignals: ComponentSignal[];
   nowIso: string;
   nowMs: number;
 };
@@ -95,6 +98,7 @@ export async function loadWorld(deps: Pick<
     return decideUnit(unit, lot, policy, nowIso);
   });
   const signals = lots.map((lot) => computeSignal(lot, built.units, nowIso));
+  const grouped = groupComponentSignals(lots, built.units, nowIso);
   return {
     installationId: config.installationId,
     investigationProjectKey: config.investigationProjectKey || 'BSI',
@@ -106,6 +110,7 @@ export async function loadWorld(deps: Pick<
     decisions,
     unresolved: built.unresolved,
     signals,
+    componentSignals: grouped,
     nowIso,
     nowMs,
   };
@@ -169,6 +174,9 @@ export function planPair(
   if (!lot) return undefined;
   const policy = world.policies.get(lot.componentFamily);
   const signal = world.signals.find((item) => item.lotId === lot.lotId) ?? computeSignal(lot, world.units, world.nowIso);
+  const shared = world.componentSignals.find(
+    (group) => group.status === 'SUSPECTED' && group.lotIds.includes(lot.lotId),
+  );
   const input = {
     investigation,
     lot,
@@ -179,6 +187,7 @@ export function planPair(
     ledger,
     outcomes,
     siblings: siblingLots(world, lot),
+    ...(shared ? { sharedPart: { supplier: shared.supplier, componentLot: shared.componentLot } } : {}),
   };
   const plan = planInvestigation(input);
   const exec = planInvestigation({ ...input, ledger: replayLedger(ledger) });

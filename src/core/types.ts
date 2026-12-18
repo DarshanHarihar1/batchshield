@@ -239,7 +239,8 @@ export type ReasonCode =
   | 'POLICY_RETIRED' // row 5
   | 'POLICY_REVIEW_DUE' // row 5
   | 'EVIDENCE_REQUIRED' // row 6
-  | 'ALL_EVIDENCE_CONFIRMED'; // row 7
+  | 'ALL_EVIDENCE_CONFIRMED' // row 7
+  | 'BUILT_AFTER_FIX'; // unit serial is at or after the recorded fix cut-in
 
 export interface UnitDecision {
   unitId: Id;
@@ -352,6 +353,15 @@ export interface GuidanceRecord {
 
 export type GuidanceView = 'ACTIVE' | 'UNDER_REVIEW' | 'WITHDRAWN';
 
+export interface CutIn {
+  fromSerial: string;
+  effectiveAt?: ISODateTime;
+  note?: string;
+  setBy: Id;
+  setByName?: string;
+  setAt: ISODateTime;
+}
+
 export interface Investigation {
   investigationId: Id;
   streamId: Id;
@@ -377,6 +387,8 @@ export interface Investigation {
   latestProposalId?: Id;
   /** Person's hold on the lot. Never set by recompute. CONTAINED is a person's choice. */
   containment?: Containment;
+  /** First fixed serial. Never set by recompute. Units at or after it are escapes. */
+  cutIn?: CutIn;
   /** Person's safety read. Never set by recompute. Not a regulatory filing. */
   safetyDecision?: SafetyDecision;
   /** Last pack attached for these facts. The same digest does not attach again. */
@@ -448,6 +460,8 @@ export interface PlanInput {
   ledger: readonly LedgerEntry[];
   /** Repair outcomes. Omitted means none, which leaves confirmed money at 0. */
   outcomes?: readonly OutcomeRecord[];
+  /** Suspected shared part batch that includes this lot. Printed on the safety brief. Display only. */
+  sharedPart?: { supplier: string; componentLot: string };
   /** Other lots printed on the safety assessment brief. */
   siblings?: readonly {
     lotId: string;

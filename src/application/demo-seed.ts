@@ -43,7 +43,7 @@ export type DemoRequest = {
   installer?: 'Yes' | 'No' | 'Unknown';
 };
 
-/** The eight demo requests. Requests 2 and 3 (00415 and 00417) are created in RMA-EU. Request 6 repeats 00412 with different case and spacing. Request 8 has no serial. */
+/** The ten demo requests. Requests 2 and 3 (00415 and 00417) are created in RMA-EU. Request 6 repeats 00412 with different case and spacing. Request 8 has no serial. Requests 11 and 12 are lot B26-10. */
 export const DEMO_REQUESTS: DemoRequest[] = [
   { n: 1, dayOffset: -19, serial: 'VH3-B2609-00412', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
   { n: 2, dayOffset: -14, serial: 'VH3-B2609-00415', batch: 'B26-09', faultCode: 'E-RLY-07', installer: 'Yes' },
@@ -53,6 +53,8 @@ export const DEMO_REQUESTS: DemoRequest[] = [
   { n: 6, dayOffset: -2, serial: '  vh3-b2609-00412 ', batch: 'b26-09', faultCode: 'E-RLY-07' },
   { n: 7, dayOffset: -7, serial: 'VH3-B2511-01133', batch: 'B25-11', faultCode: 'E-RLY-07' },
   { n: 8, dayOffset: -1, batch: 'B26-09', faultCode: 'E-RLY-07' },
+  { n: 11, dayOffset: -6, serial: 'VH3-B2610-00101', batch: 'B26-10', faultCode: 'E-RLY-07', installer: 'Yes' },
+  { n: 12, dayOffset: -3, serial: 'VH3-B2610-00102', batch: 'B26-10', faultCode: 'E-RLY-07', installer: 'Yes' },
 ];
 
 export type DemoConfirmation = {
@@ -80,6 +82,8 @@ export const DEMO_CONFIRMATIONS: DemoConfirmation[] = [
   ...confirmed(5, 'VH3-B2609-00421', false),
   { n: 7, key: 'SERIAL', value: 'VH3-B2511-01133' },
   { n: 7, key: 'FAULT_CODE', value: 'E-RLY-07' },
+  ...confirmed(11, 'VH3-B2610-00101', true),
+  ...confirmed(12, 'VH3-B2610-00102', true),
 ];
 
 export function demoConfirmationSource(key: EvidenceKey): EvidenceSource {
@@ -135,6 +139,13 @@ export function buildDemoSeed(nowIso: string, accountId: string): { lots: Lot[];
       effectiveDate: shift(nowIso, -200),
       supplier: 'Northline Components',
       componentLot: 'NC-RLY-2511',
+    }),
+    lot(nowIso, accountId, {
+      lotId: 'B26-10',
+      serialPrefix: 'VH3-B2610-',
+      shippedUnits: 160,
+      supplier: 'Northline Components',
+      componentLot: 'NC-RLY-2609',
     }),
   ];
   const check = validateLots(lots);

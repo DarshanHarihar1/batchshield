@@ -1,4 +1,5 @@
 import { buildBriefFacts, templateBrief } from './brief';
+import { serialAtOrAfter } from './lots';
 import { hashId } from './identity';
 import type {
   ActionKind,
@@ -71,6 +72,7 @@ const REASON_PHRASE: Partial<Record<ReasonCode, string>> = {
   POLICY_REVIEW_DUE: 'policy no longer usable',
   EVIDENCE_REQUIRED: 'required evidence no longer confirmed',
   OUT_OF_WARRANTY: 'out of warranty',
+  BUILT_AFTER_FIX: 'the unit was built after the fix',
 };
 
 type ReasonSituation = 'LEFT_LOT' | 'POLICY_REVISION';
@@ -178,11 +180,40 @@ export function openInvestigation(installationId: string, lot: Lot, signal: Sign
   };
 }
 
+/** An escape keeps no kit route. The original decision is unchanged when the unit is not past the cut-in. */
+export function routingDecision(unit: Unit, decision: UnitDecision, investigation: Investigation): UnitDecision {
+  const fromSerial = investigation.cutIn?.fromSerial;
+  if (!fromSerial) return decision;
+  if (unit.lot.status !== 'RESOLVED' || unit.lot.lotId !== investigation.lotId) return decision;
+  if (!serialAtOrAfter(unit.serial, fromSerial)) return decision;
+  return {
+    unitId: decision.unitId,
+    state: 'EXCLUDED',
+    reasonCodes: ['BUILT_AFTER_FIX'],
+    missingKeys: [],
+  };
+}
+
+/** Issue ids on in-lot units built at or after the cut-in serial. */
+export function escapeIssueCount(units: readonly Unit[], lotId: string, fromSerial: string): number {
+  let count = 0;
+  for (const unit of units) {
+    if (unit.lot.status !== 'RESOLVED' || unit.lot.lotId !== lotId) continue;
+    if (!serialAtOrAfter(unit.serial, fromSerial)) continue;
+    count += unit.issueIds.length;
+  }
+  return count;
+}
+
 export function planInvestigation(input: PlanInput): PlanResult {
   const { investigation, lot, policy, signal, units, decisions, ledger, outcomes: recorded, siblings } = input;
   const inv = investigation.investigationId;
-  const decisionById = indexBy(decisions, decision => decision.unitId);
   const unitById = indexBy(units, unit => unit.unitId);
+  const routedDecisions = decisions.map(decision => {
+    const unit = unitById.get(decision.unitId);
+    return unit ? routingDecision(unit, decision, investigation) : decision;
+  });
+  const decisionById = indexBy(routedDecisions, decision => decision.unitId);
   const ledgerByAction = latestLedger(ledger);
   const perUnitCents = Math.round(lot.unitReplacementCents - lot.fieldKitCents);
   const inLot = units
@@ -234,7 +265,10 @@ export function planInvestigation(input: PlanInput): PlanResult {
       kind: 'CREATE_SAFETY_REVIEW',
       investigationId: inv,
       summary: `Safety assessment — lot ${lot.lotId}`,
-      body: templateBrief(safetyId, buildBriefFacts(lot, signal, units, decisions, policy, siblings ?? [])),
+      body: templateBrief(
+        safetyId,
+        buildBriefFacts(lot, signal, units, routedDecisions, policy, siblings ?? [], input.sharedPart),
+      ),
       visibility: 'RESTRICTED_PROJECT',
       executionAs: 'APP',
       approvalRequired: false,

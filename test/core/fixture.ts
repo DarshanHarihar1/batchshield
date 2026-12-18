@@ -52,6 +52,7 @@ export const lot = (over: Partial<Lot>): Lot => ({
 export const LOTS: Lot[] = [
   lot({}),
   lot({ lotId: 'B25-11', serialPrefix: 'VH3-B2511-', shippedUnits: 250, shipStart: at(-200), shipEnd: at(-180) }),
+  lot({ lotId: 'B26-10', serialPrefix: 'VH3-B2610-', shippedUnits: 160, shipStart: at(-110), shipEnd: at(-90) }),
 ];
 
 export const policy: Policy = {

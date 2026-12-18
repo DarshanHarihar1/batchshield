@@ -96,6 +96,8 @@ const REASON_TEXT = {
   BAD_STATUS: 'Choose one of the listed options.',
   BAD_NOTE: 'Keep the note under 500 characters.',
   NO_INVESTIGATION: 'There is no open investigation for this request.',
+  BAD_SERIAL: 'That serial is not in this lot.',
+  BAD_DATE: 'Enter the date as YYYY-MM-DD.',
   BAD_KEY: 'Choose an evidence item.',
   BAD_SOURCE: 'Choose a verification source.',
   UNKNOWN_VALUE: 'That value is not one of the choices.',
@@ -120,6 +122,7 @@ const REASON_PHRASE = {
   POLICY_REVIEW_DUE: 'The policy is past its review date',
   EVIDENCE_REQUIRED: 'Required evidence is missing or unconfirmed',
   ALL_EVIDENCE_CONFIRMED: 'All required evidence is confirmed',
+  BUILT_AFTER_FIX: 'Built after the fix — the fix may not have worked',
 };
 
 const EVIDENCE_LABEL = {
@@ -368,7 +371,8 @@ function groupUnits(units) {
   const eligible = [];
   const excluded = [];
   for (const unit of units) {
-    if (unit.state === 'NEEDS_EVIDENCE' || hasConflict(unit)) attention.push(unit);
+    if (Array.isArray(unit.reasonCodes) && unit.reasonCodes.includes('BUILT_AFTER_FIX')) attention.push(unit);
+    else if (unit.state === 'NEEDS_EVIDENCE' || hasConflict(unit)) attention.push(unit);
     else if (unit.state === 'ELIGIBLE' || unit.guidance === 'ACTIVE') eligible.push(unit);
     else excluded.push(unit);
   }
@@ -408,6 +412,20 @@ function safetyAppearance(status) {
 function newReportsLine(count) {
   const n = Number(count) || 0;
   return n === 1 ? '1 new report since the hold' : `${formatCount(n)} new reports since the hold`;
+}
+
+function escapeReportsLine(count) {
+  const n = Number(count);
+  const amount = Number.isFinite(n) ? n : 0;
+  return amount === 1
+    ? '1 report from units built after the fix'
+    : `${formatCount(amount)} reports from units built after the fix`;
+}
+
+function cutInLine(cut) {
+  const who = cut.setByLabel || 'someone';
+  const date = when(cut.setAt);
+  return `Fixed from serial ${cut.fromSerial} (set by ${who}${date ? `, ${date}` : ''}).`;
 }
 
 function recordedLine(record, daysAfter) {
@@ -591,6 +609,27 @@ const App = () => {
       }
     } catch (err) {
       setError(plainError(err));
+    } finally {
+      pendingRef.current = '';
+      setPending('');
+    }
+  };
+
+  const onCutIn = async (input) => {
+    if (pendingRef.current) return;
+    pendingRef.current = 'cut-in';
+    setPending('cut-in');
+    setHoldError('');
+    setHoldPlain(false);
+    try {
+      const result = await invoke('bsSetCutIn', input);
+      await refresh();
+      if (result && result.ok === false) {
+        setHoldPlain(result.reason === 'NOT_ALLOWED');
+        setHoldError(reasonText(result.reason));
+      }
+    } catch (err) {
+      setHoldError(plainError(err));
     } finally {
       pendingRef.current = '';
       setPending('');
@@ -782,6 +821,7 @@ const App = () => {
             setHoldNote(value);
           }}
           onContainment={onContainment}
+          onCutIn={onCutIn}
           onSafety={onSafety}
           onApprove={onApprove}
           onContinue={onContinue}
@@ -873,12 +913,26 @@ function IssueLink({ issueKey }) {
   return <Link href={`/browse/${issueKey}`}>{`Open ${issueKey}`}</Link>;
 }
 
+function SharedPart({ shared }) {
+  if (!shared || !shared.sentence) return null;
+  return (
+    <Card title="Shared part batch">
+      <Text>{shared.sentence}</Text>
+      {(shared.links || []).map((link) => (
+        <Link key={link.key} href={`/browse/${link.key}`}>{`Investigation ${link.key}`}</Link>
+      ))}
+    </Card>
+  );
+}
+
 function PartialView({ view, units, noteToken, busy }) {
   return (
     <Stack space="space.300">
       <SectionMessage appearance="warning" title="Partial view">
         <Text>{`${formatCount(view.visibleCount)} of ${formatCount(view.totalCount)} tickets are visible. Approval stays off until you can see every ticket in the lot.`}</Text>
       </SectionMessage>
+      {typeof view.escapeReports === 'number' ? <Text>{escapeReportsLine(view.escapeReports)}</Text> : null}
+      {view.sharedPart ? <SharedPart shared={view.sharedPart} /> : null}
       <Card title="Units">
         {units.length > 0 ? (
           <UnitList units={units} busy={busy} />
@@ -923,6 +977,7 @@ function NoSignal({ view, busy, onDraft, draftNotes }) {
           <Text>{`The threshold is ${formatCount(signal.thresholdUnits)} units and ${formatTimes(signal.thresholdMultiplier) || '3.0×'} the expected count.`}</Text>
         ) : null}
       </Card>
+      {view.sharedPart ? <SharedPart shared={view.sharedPart} /> : null}
       <Card title="Units">
         {view.unit ? (
           <UnitList units={[view.unit]} busy={busy} onDraft={onDraft} draftNotes={draftNotes} />
@@ -948,6 +1003,7 @@ function Investigation({
   onToggleDetails,
   onNote,
   onContainment,
+  onCutIn,
   onSafety,
   onApprove,
   onContinue,
@@ -973,6 +1029,8 @@ function Investigation({
         ))}
         <Text>Suspected signal, not a confirmed defect.</Text>
       </Card>
+
+      {view.sharedPart ? <SharedPart shared={view.sharedPart} /> : null}
 
       <PlanSection
         view={view}
@@ -1005,13 +1063,14 @@ function Investigation({
       </Card>
 
       <ContainmentSection
-        key={`hold-${noteToken}-${view.containment ? view.containment.status : 'none'}`}
+        key={`hold-${noteToken}-${view.containment ? view.containment.status : 'none'}-${view.containment && view.containment.cutIn ? view.containment.cutIn.setAt : 'none'}`}
         containment={view.containment}
         canEdit={view.containment && view.containment.canSet === true}
-        noteKey={`${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${noteToken}`}
+        noteKey={`${view.containment && view.containment.setAt ? view.containment.setAt : 'none'}-${view.containment && view.containment.cutIn ? view.containment.cutIn.setAt : 'none'}-${noteToken}`}
         busy={busy}
         onNote={onNote}
         onSet={onContainment}
+        onCutIn={onCutIn}
         error={holdError}
         plainError={holdPlain}
       />
@@ -1060,8 +1119,12 @@ function fieldError(error, plainErrorFlag) {
   return <ErrorMessage>{error}</ErrorMessage>;
 }
 
-function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNote, onSet, error, plainError: plain }) {
+function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNote, onSet, onCutIn, error, plainError: plain }) {
+  const cut = containment && containment.cutIn ? containment.cutIn : null;
   const [status, setStatus] = useState(containment ? containment.status : 'NONE');
+  const [serial, setSerial] = useState(cut && cut.fromSerial ? cut.fromSerial : '');
+  const [cutDate, setCutDate] = useState(cut && cut.effectiveAt ? String(cut.effectiveAt).slice(0, 10) : '');
+  const [cutNote, setCutNote] = useState(cut && cut.note ? cut.note : '');
   if (!containment) return null;
   return (
     <Card title="Containment">
@@ -1074,6 +1137,51 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
       {containment.note ? <Text>{containment.note}</Text> : null}
       {containment.setAt ? <Text>{recordedLine(containment)}</Text> : null}
       {holdActive(containment) ? <Text>{newReportsLine(containment.newReports)}</Text> : null}
+      {typeof containment.escapeReports === 'number' ? <Text>{escapeReportsLine(containment.escapeReports)}</Text> : null}
+      {cut && cut.fromSerial && !canEdit ? <Text>{cutInLine(cut)}</Text> : null}
+      {canEdit && onCutIn ? (
+        <Stack space="space.100">
+          <Text weight="medium">Fix cut-in: first fixed serial</Text>
+          <Label labelFor="bs-cut-in-serial">First fixed serial</Label>
+          <Textfield
+            id="bs-cut-in-serial"
+            key={`cut-serial-${noteKey || 'none'}`}
+            defaultValue={cut && cut.fromSerial ? cut.fromSerial : ''}
+            isDisabled={busy}
+            onChange={(event) => setSerial(readValue(event))}
+          />
+          <Label labelFor="bs-cut-in-date">Date</Label>
+          <Textfield
+            id="bs-cut-in-date"
+            key={`cut-date-${noteKey || 'none'}`}
+            defaultValue={cut && cut.effectiveAt ? String(cut.effectiveAt).slice(0, 10) : ''}
+            isDisabled={busy}
+            onChange={(event) => setCutDate(readValue(event))}
+          />
+          <Label labelFor="bs-cut-in-note">Note</Label>
+          <Textfield
+            id="bs-cut-in-note"
+            key={`cut-note-${noteKey || 'none'}`}
+            defaultValue={cut && cut.note ? cut.note : ''}
+            isDisabled={busy}
+            onChange={(event) => setCutNote(readValue(event))}
+          />
+          <Inline space="space.100">
+            <Button
+              appearance="primary"
+              isDisabled={busy}
+              onClick={() => onCutIn({
+                fromSerial: serial,
+                ...(cutDate.trim() ? { effectiveAt: cutDate.trim() } : {}),
+                note: cutNote,
+              })}
+            >
+              Save
+            </Button>
+            <Button isDisabled={busy} onClick={() => onCutIn({ clear: true })}>Clear</Button>
+          </Inline>
+        </Stack>
+      ) : null}
       {canEdit ? (
         <Stack space="space.100">
           <Label labelFor="bs-hold-status">Hold</Label>

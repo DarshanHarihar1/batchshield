@@ -18,7 +18,7 @@ import { approve, continueExecution } from './application/approve';
 import { detectConfig, missingBsFields } from './application/config';
 import { confirmEvidence } from './application/confirm';
 import { advanceDemoRun, cleanupDemoRun, issueIsDemo } from './application/demo-run';
-import { setContainment, setSafetyDecision } from './application/containment';
+import { setContainment, setCutIn, setSafetyDecision } from './application/containment';
 import { recordOutcome } from './application/outcome';
 import { buildDemoSeed } from './application/demo-seed';
 import { importLots } from './application/lots-import';
@@ -155,6 +155,23 @@ resolver.define('bsSetContainment', async ({ payload, context }) => {
     buildDeps(),
   );
   console.log(JSON.stringify({ bs: 'containment', ...result }));
+  return result;
+});
+
+resolver.define('bsSetCutIn', async ({ payload, context }) => {
+  const body = payloadOf(payload);
+  const result = await setCutIn(
+    {
+      fromSerial: body.fromSerial,
+      effectiveAt: body.effectiveAt,
+      note: body.note,
+      clear: body.clear === true,
+    },
+    issueIdFrom(context),
+    accountIdFrom(context),
+    buildDeps(),
+  );
+  console.log(JSON.stringify({ bs: 'cut-in', ...result }));
   return result;
 });
 
