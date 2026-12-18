@@ -75,6 +75,8 @@ describe('shared part batch', () => {
       multiplier: group.multiplier,
       atRiskLotIds: ['B25-11'],
     }]);
+    const quietRow = page.lots.find((lot) => lot.lotId === 'B25-11');
+    expect(quietRow && !quietRow.partial && quietRow.containment).toBe(`Needed for ${key}, not held`);
 
     const status = await lotStatus({}, h.deps);
     expect(status.message).toBe(`1 suspected lot: B26-09, 5 units, 8.3× expected. ${AGENT} Not complete: 2 gaps`);

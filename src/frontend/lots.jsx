@@ -189,7 +189,8 @@ export function needsEvidenceText(items) {
 }
 
 export function holdLine(value) {
-  return `Hold: ${shown(value, 'No hold').toLowerCase()}`;
+  const text = shown(value, 'No hold');
+  return `Hold: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
 }
 
 export function safetyLine(value) {

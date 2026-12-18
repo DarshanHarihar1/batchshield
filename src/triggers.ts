@@ -1,5 +1,5 @@
 import { gapFill } from './adapters/llm';
-import { deleteTicket, getConfig, getTicket, putTicket } from './adapters/kvs';
+import { deleteInvestigationRecord, deleteTicket, getConfig, getTicket, listInvestigations, putTicket } from './adapters/kvs';
 import { readIssueForIntake } from './adapters/jira';
 import type { BsConfig } from './application/config';
 import { ingestTicket, type IngestDeps } from './application/ingest-ticket';
@@ -7,6 +7,7 @@ import { recompute } from './application/recompute';
 import { buildDeps } from './wiring';
 
 type IssueEvent = {
+  eventType?: string;
   issue?: {
     id?: string | number;
     key?: string;
@@ -34,6 +35,14 @@ export function intakeDeps(config: BsConfig): IngestDeps {
   };
 }
 
+/** Someone deleted an investigation's Jira issue: drop the record so the lot can open a fresh one if it is still suspected. */
+async function forgetInvestigation(issueId: string): Promise<boolean> {
+  const match = (await listInvestigations()).find((item) => item.investigationIssueId === issueId);
+  if (!match) return false;
+  await deleteInvestigationRecord(match.investigationId);
+  return true;
+}
+
 export async function onIssueEvent(event: IssueEvent | undefined): Promise<void> {
   const key = event && event.issue && typeof event.issue.key === 'string' ? event.issue.key : null;
   try {
@@ -46,12 +55,18 @@ export async function onIssueEvent(event: IssueEvent | undefined): Promise<void>
     const projectId = project && (typeof project.id === 'string' || typeof project.id === 'number')
       ? String(project.id)
       : '';
-    if (!config.mapping.projectIds.includes(projectId)) return;
-
     const issue = event && event.issue;
     const issueId = issue && (typeof issue.id === 'string' || typeof issue.id === 'number')
       ? String(issue.id)
       : '';
+    if (!config.mapping.projectIds.includes(projectId)) {
+      if (event?.eventType === 'avi:jira:deleted:issue' && issueId && (await forgetInvestigation(issueId))) {
+        console.log(JSON.stringify({ bs: 'investigation-deleted', key }));
+        const now = Date.now();
+        await recompute(buildDeps(), { nowMs: now, runAutomatic: true, deadlineMs: now + 22_000 });
+      }
+      return;
+    }
     if (!issueId) {
       console.log(JSON.stringify({ bs: 'intake', key, error: 'missing issue id' }));
       return;

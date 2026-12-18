@@ -139,7 +139,7 @@ describe('lots page', () => {
     expect(suspected.shippedUnits).toBe(120);
     expect(suspected.investigationKey).toBe((await h.lot()).investigationIssueKey);
     expect(suspected.investigationRestricted).toBe(false);
-    expect(suspected.containment).toBe('Quarantine');
+    expect(suspected.containment).toBe('Quarantine · certified');
     expect(suspected.safety).toBe('Not a safety issue');
     expect(suspected.plan).toBe('Awaiting approval');
     expect(suspected.money.proposed).toBe('$3,330');

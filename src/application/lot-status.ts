@@ -1,6 +1,7 @@
 import {
   agentSharedSentence,
   certifyHold,
+  type Investigation,
   escapeIssueCount,
   EVIDENCE_LABEL,
   formatGrouped,
@@ -481,8 +482,44 @@ function pageRank(row: LotsPageRow): number {
   return !isPartial(row) && row.status === 'SUSPECTED' ? 0 : 1;
 }
 
+/** A lot with no investigation of its own that shares a failing part batch: say whether the suspect lot's hold covers it. */
+async function sharedHoldLabel(deps: AppDeps, world: World, lotId: string): Promise<string | undefined> {
+  const group = world.componentSignals.find((item) => item.status === 'SUSPECTED' && item.atRiskLotIds.includes(lotId));
+  if (!group) return undefined;
+  for (const memberId of group.lotIds) {
+    if (memberId === lotId) continue;
+    const id = await deps.getOpenInvestigationId(memberId);
+    const other = id ? await deps.getInvestigation(id) : undefined;
+    if (!other || other.status !== 'OPEN' || !other.investigationIssueKey) continue;
+    if (!other.investigationIssueId || !(await deps.canSeeIssue(other.investigationIssueId))) return undefined;
+    const key = other.investigationIssueKey;
+    const status = other.containment?.status;
+    const ranges = (other.containment?.ranges ?? []).filter((range) => range.lotId === lotId);
+    if (status && status !== 'NONE' && ranges.some((range) => !range.fromSerial && !range.toSerial)) return `${containmentLabel(status)} via ${key}`;
+    if (status && status !== 'NONE' && ranges.length > 0) return `Partly held via ${key}`;
+    return `Needed for ${key}, not held`;
+  }
+  return undefined;
+}
+
+/** The hold check in a few words, for the lots page. */
+function holdCheckSuffix(world: World, investigation: Investigation | undefined): string {
+  if (!investigation) return '';
+  const certificate = certifyHold({
+    lots: world.lots,
+    units: world.units,
+    componentSignals: world.componentSignals,
+    investigation,
+    ranges: investigation.containment?.ranges ?? [],
+  });
+  if (certificate.gaps.length > 0) return ` · ${certificate.gaps.length} ${certificate.gaps.length === 1 ? 'gap' : 'gaps'}`;
+  if (!investigation.containment || investigation.containment.status === 'NONE') return '';
+  return certificate.minimal ? ' · certified' : ' · over-held';
+}
+
 async function pageDecoration(
   deps: AppDeps,
+  world: World,
   lotId: string,
   row: LotStatusFull,
 ): Promise<Pick<LotsPageFull, 'containment' | 'safety' | 'plan' | 'investigationRestricted' | 'canPack'>> {
@@ -492,7 +529,7 @@ async function pageDecoration(
   const issueId = investigation?.investigationIssueId;
   const restricted = !!issueId && !(await deps.canSeeIssue(issueId));
   return {
-    containment: containmentLabel(investigation?.containment?.status),
+    containment: (!investigation && (await sharedHoldLabel(deps, world, lotId))) || `${containmentLabel(investigation?.containment?.status)}${holdCheckSuffix(world, investigation)}`,
     safety: investigation && !(await canSeeSafety(deps, investigation)) ? 'Restricted' : safetyLabel(investigation?.safetyDecision?.status),
     plan: planColumnLabel(row.proposalStatus, appliedGuidance(investigation)),
     investigationRestricted: restricted,
@@ -516,7 +553,7 @@ export async function lotsOverview(deps: AppDeps): Promise<LotsPageResult> {
     lots.push({
       ...row,
       partial: false,
-      ...(await pageDecoration(deps, lot.lotId, row)),
+      ...(await pageDecoration(deps, world, lot.lotId, row)),
     });
   }
   lots.sort((a, b) => pageRank(a) - pageRank(b) || a.lotId.localeCompare(b.lotId));
