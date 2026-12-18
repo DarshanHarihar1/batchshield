@@ -970,6 +970,7 @@ function SharedPart({ shared }) {
   return (
     <Card title="Shared part batch">
       <Text>{shared.sentence}</Text>
+      {shared.holdLine ? <Text weight="medium">{shared.holdLine}</Text> : null}
       {(shared.links || []).map((link) => (
         <Link key={link.key} href={`/browse/${link.key}`}>{`Investigation ${link.key}`}</Link>
       ))}
@@ -1072,6 +1073,7 @@ function Investigation({
           <Text>{view.nextStep}</Text>
         </SectionMessage>
       ) : null}
+      {view.thisRequest ? <Text weight="medium">{view.thisRequest}</Text> : null}
       <Card title="Signal">
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <Lozenge appearance={signalAppearance(view.signal.status)}>{signalLabel(view.signal.status)}</Lozenge>

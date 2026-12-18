@@ -31,6 +31,7 @@ import {
   type ReasonCode,
   type SafetyDecisionStatus,
   type Unit,
+  type UnresolvedTicket,
   type UnitState,
 } from '../core/index';
 import type { TicketRecord } from './ingest-ticket';
@@ -127,6 +128,8 @@ export type PanelShared = {
   atRisk: boolean;
   countsOnly: boolean;
   links: { key: string }[];
+  /** Whether this lot sits inside the suspect lot's hold. Set only for a lot that is not suspicious on its own. */
+  holdLine?: string;
 };
 
 export type PanelSafety = {
@@ -232,6 +235,8 @@ export type PanelView =
       sharedPart?: PanelShared;
       /** The single most important thing the viewer can do now. */
       nextStep: string;
+      /** Where the open request stands. */
+      thisRequest?: string;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -433,6 +438,8 @@ async function sharedPartFor(
     }
   }
   const links: { key: string }[] = [];
+  const atRisk = group.atRiskLotIds.includes(lotId);
+  let holdLine = '';
   if (!countsOnly) {
     for (const memberId of group.lotIds) {
       if (memberId === lotId) continue;
@@ -444,16 +451,37 @@ async function sharedPartFor(
       if (!key || !id) continue;
       if (!(await deps.canSeeIssue(id))) continue;
       links.push({ key });
+      if (atRisk && !holdLine) holdLine = sharedHoldLine(stored.containment, lotId, key);
     }
   }
   return {
     sharedPart: {
       sentence: panelSharedSentence(group, lotId, countsOnly),
-      atRisk: group.atRiskLotIds.includes(lotId),
+      atRisk,
       countsOnly,
       links,
+      ...(holdLine ? { holdLine } : {}),
     },
   };
+}
+
+/** For a lot that only shares the part batch: is it inside the suspect lot's hold? */
+export function sharedHoldLine(
+  containment: Pick<NonNullable<Investigation['containment']>, 'status' | 'ranges'> | undefined,
+  lotId: string,
+  investigationKey: string,
+): string {
+  const status = containment?.status ?? 'NONE';
+  const label = status === 'QUARANTINE' ? 'quarantine' : status === 'INSPECT_BEFORE_USE' ? 'inspect-before-use' : status === 'CONTAINED' ? 'containment' : '';
+  const ranges = (containment?.ranges ?? []).filter((range) => range.lotId === lotId);
+  if (label && ranges.some((range) => !range.fromSerial && !range.toSerial)) {
+    return `Held: this whole lot is in the ${label} hold on ${investigationKey}.`;
+  }
+  if (label && ranges.length > 0) {
+    const spans = ranges.map((range) => `${range.fromSerial} to ${range.toSerial}`).join(', ');
+    return `Partly held: only ${spans} of this lot are in the ${label} hold on ${investigationKey}.`;
+  }
+  return `Not held: ${investigationKey} needs this lot in its hold, and it is not held yet. Check before shipping a replacement from this lot.`;
 }
 
 export async function panelView(issueId: string, accountId: string, deps: AppDeps): Promise<PanelView> {
@@ -497,7 +525,33 @@ export async function panelView(issueId: string, accountId: string, deps: AppDep
     };
   }
 
-  return fullViewOf(deps, world, view, lot, signal, accountId);
+  const full = await fullViewOf(deps, world, view, lot, signal, accountId);
+  if (full.partial || full.state !== 'INVESTIGATION') return full;
+  const thisRequest = thisRequestLine(full.units, owned, unresolved);
+  return thisRequest ? { ...full, thisRequest } : full;
+}
+
+const STATE_WORDS: Record<string, string> = {
+  ELIGIBLE: 'eligible for the field repair kit',
+  EXCLUDED: 'excluded from the field repair',
+  NEEDS_EVIDENCE: 'waiting for evidence',
+  NOT_COVERED: 'not covered by the policy',
+};
+
+/** Where the open request stands, in one sentence. Empty when nothing useful can be said. */
+export function thisRequestLine(
+  units: readonly Pick<PanelUnit, 'serial' | 'state' | 'canonicalIssueId'>[],
+  owned: Pick<Unit, 'unitId' | 'serial' | 'issueIds'> | undefined,
+  unresolved: Pick<UnresolvedTicket, 'reason'> | undefined,
+): string {
+  if (unresolved?.reason === 'SERIAL_MISSING') return 'This request has no serial yet, so it does not count toward the lot. Add the serial in BS Serial.';
+  if (unresolved?.reason === 'LOT_CONFLICT') return 'The serial and batch on this request point to different lots, so it does not count yet. Check both fields.';
+  if (unresolved?.reason === 'LOT_UNKNOWN') return 'This request\'s serial matches no loaded lot, so it does not count yet.';
+  if (!owned) return '';
+  const row = units.find((unit) => unit.serial === owned.serial);
+  const words = row ? STATE_WORDS[row.state] : undefined;
+  const dup = owned.issueIds.length > 1 ? ` It is one of ${owned.issueIds.length} requests for the same unit.` : '';
+  return words ? `This request: unit ${owned.serial}, ${words}.${dup}` : '';
 }
 
 async function emptyView(

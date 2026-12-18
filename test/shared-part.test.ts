@@ -60,6 +60,7 @@ describe('shared part batch', () => {
       atRisk: true,
       countsOnly: false,
       links: [{ key }],
+      holdLine: `Not held: ${key} needs this lot in its hold, and it is not held yet. Check before shipping a replacement from this lot.`,
     });
 
     const page = await lotsOverview(h.deps);
