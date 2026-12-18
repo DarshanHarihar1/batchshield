@@ -1,4 +1,6 @@
 import {
+  agentSharedSentence,
+  escapeIssueCount,
   EVIDENCE_LABEL,
   formatGrouped,
   normalizeSerial,
@@ -11,7 +13,7 @@ import {
   type SignalCalculation,
 } from '../core/index';
 import type { AppDeps } from './deps';
-import { issueIdsInLot, loadWorld, lotIdForIssue, planPair, type World } from './recompute';
+import { issueIdsInLot, loadWorld, lotIdForIssue, planPair, seesEveryUnitIssue, type World } from './recompute';
 import { proposalStatus } from './viewer';
 
 export type LotNeedsEvidence = {
@@ -84,9 +86,22 @@ export type LotsPageFull = LotStatusFull & {
 
 export type LotsPageRow = LotsPageFull | LotStatusPartial;
 
+/** One suspected shared part batch on the lots page. Lot ids are omitted when any member is partly hidden. */
+export type SharedBatchRow = {
+  componentLot: string;
+  supplier: string;
+  lotIds: string[];
+  countsOnly: boolean;
+  n: number;
+  expectedCount: number;
+  multiplier: number;
+  atRiskLotIds: string[];
+};
+
 export type LotsPageResult = {
   ok: true;
   lots: LotsPageRow[];
+  sharedBatches: SharedBatchRow[];
 };
 
 function isPartial(lot: LotStatusLot): lot is LotStatusPartial {
@@ -276,7 +291,69 @@ async function speakLots(deps: AppDeps, world: World, selected: Lot[]): Promise<
     }
     lots.push(spoken);
   }
-  return { ok: true, lots, message: messageFor(raw) };
+  const shared = await sharedSentences(deps, world, ordered);
+  const escapes = await cutInSentences(deps, world, ordered);
+  const message = [messageFor(raw), ...shared, ...escapes].filter((line) => line.length > 0).join(' ');
+  return { ok: true, lots, message };
+}
+
+async function cutInSentences(deps: AppDeps, world: World, lots: readonly Lot[]): Promise<string[]> {
+  const lines: string[] = [];
+  for (const lot of lots) {
+    const investigationId = await deps.getOpenInvestigationId(lot.lotId);
+    const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
+    const fromSerial = stored && stored.status === 'OPEN' ? stored.cutIn?.fromSerial : undefined;
+    if (!fromSerial) continue;
+    const count = escapeIssueCount(world.units, lot.lotId, fromSerial);
+    const reports = count === 1 ? '1 report' : `${count} reports`;
+    const tail = `${reports} from units built after the fix.`;
+    const full = await seesEveryUnitIssue(deps, world, lot.lotId);
+    lines.push(full ? `Fix cut-in at serial ${fromSerial}. ${tail}` : tail);
+  }
+  return lines;
+}
+
+/** One sentence per suspected group that contains a listed lot. */
+async function sharedSentences(deps: AppDeps, world: World, lots: readonly Lot[]): Promise<string[]> {
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const lot of lots) {
+    const group = world.componentSignals.find(
+      (item) => item.status === 'SUSPECTED' && item.lotIds.includes(lot.lotId),
+    );
+    if (!group) continue;
+    const id = group.lotIds.join('\0');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    lines.push(agentSharedSentence(group, await groupCountsOnly(deps, world, group.lotIds)));
+  }
+  return lines;
+}
+
+async function groupCountsOnly(deps: AppDeps, world: World, lotIds: readonly string[]): Promise<boolean> {
+  for (const memberId of lotIds) {
+    if (!(await seesEveryUnitIssue(deps, world, memberId))) return true;
+  }
+  return false;
+}
+
+async function sharedBatchRows(deps: AppDeps, world: World): Promise<SharedBatchRow[]> {
+  const rows: SharedBatchRow[] = [];
+  for (const group of world.componentSignals) {
+    if (group.status !== 'SUSPECTED' || group.expectedCount === null || group.multiplier === null) continue;
+    const countsOnly = await groupCountsOnly(deps, world, group.lotIds);
+    rows.push({
+      componentLot: group.componentLot,
+      supplier: group.supplier,
+      lotIds: countsOnly ? [] : group.lotIds,
+      countsOnly,
+      n: group.n,
+      expectedCount: group.expectedCount,
+      multiplier: group.multiplier,
+      atRiskLotIds: countsOnly ? [] : group.atRiskLotIds,
+    });
+  }
+  return rows;
 }
 
 export async function lotStatus(
@@ -394,7 +471,7 @@ async function pageDecoration(
 /** Every current lot, suspected first. Counts and links use the same visibility check as the issue panel. */
 export async function lotsOverview(deps: AppDeps): Promise<LotsPageResult> {
   const world = await loadWorld(deps, deps.nowMs());
-  if (!world) return { ok: true, lots: [] };
+  if (!world) return { ok: true, lots: [], sharedBatches: [] };
   const lots: LotsPageRow[] = [];
   for (const lot of world.lots) {
     const signal = world.signals.find((item) => item.lotId === lot.lotId);
@@ -411,5 +488,5 @@ export async function lotsOverview(deps: AppDeps): Promise<LotsPageResult> {
     });
   }
   lots.sort((a, b) => pageRank(a) - pageRank(b) || a.lotId.localeCompare(b.lotId));
-  return { ok: true, lots };
+  return { ok: true, lots, sharedBatches: await sharedBatchRows(deps, world) };
 }

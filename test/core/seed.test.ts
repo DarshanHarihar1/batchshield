@@ -6,8 +6,8 @@ import { at, CONFIRMATIONS, INSTALL, RAWS, S, allConfirmed, confirm, raw, run } 
 describe('seed fixture', () => {
   const s = run(RAWS, CONFIRMATIONS);
 
-  it('builds 6 units; the duplicate folds into unit 1', () => {
-    expect(s.units).toHaveLength(6);
+  it('builds 8 units; the duplicate folds into unit 1', () => {
+    expect(s.units).toHaveLength(8);
     const u1 = s.bySerial(S('00412'));
     expect(u1.issueIds).toEqual(['20001', '20006']);
     expect(u1.observedAt).toBe(at(-19)); // later duplicate does not refresh it

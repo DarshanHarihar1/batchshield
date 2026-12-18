@@ -129,7 +129,7 @@ describe('lots page', () => {
     await setSafetyDecision({ status: 'NOT_SAFETY' }, '20001', 'admin', h.deps);
 
     const page = await lotsOverview(h.deps);
-    expect(page.lots.map((lot) => lot.lotId)).toEqual(['B26-09', 'B25-11']);
+    expect(page.lots.map((lot) => lot.lotId)).toEqual(['B26-09', 'B25-11', 'B26-10']);
     const suspected = fullRow(page.lots, 'B26-09');
     expect(suspected.status).toBe('SUSPECTED');
     expect(suspected.product).toBe('VoltHome Charger Gen-3');

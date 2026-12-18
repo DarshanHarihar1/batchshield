@@ -122,6 +122,16 @@ function rangesOverlap(a: Lot, b: Lot): boolean {
   return aFrom <= bTo && bFrom <= aTo;
 }
 
+/** True when `serial` is the cut-in serial or a later one. Mixed or unparsable formats are not later. */
+export function serialAtOrAfter(serial: string, fromSerial: string): boolean {
+  const span = comparableSpan([fromSerial, serial]);
+  if (!span) return false;
+  const from = span.digits[0];
+  const value = span.digits[1];
+  if (from === undefined || value === undefined) return false;
+  return value >= from;
+}
+
 function comparableSpan(values: string[]): { digits: bigint[] } | null {
   const parts = values.map(splitTrailingDigits);
   if (parts.some(part => part === null)) return null;

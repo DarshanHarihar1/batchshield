@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Investigation } from '../src/core/index';
 import { advanceDemoRun, cleanupDemoRun } from '../src/application/demo-run';
-import { EU_PROJECT_KEY, demoMarker } from '../src/application/demo-seed';
+import { DEMO_REQUESTS, EU_PROJECT_KEY, demoMarker } from '../src/application/demo-seed';
+import { loadWorld } from '../src/application/recompute';
 import { importLots, parseLotsCsv } from '../src/application/lots-import';
 import { BS_FIELDS, type BsConfig } from '../src/application/config';
 import { isProvisionedSite, loadReadiness } from '../src/application/readiness';
@@ -81,9 +82,9 @@ describe('setup', () => {
     await expect(advanceDemoRun(input(h), h.demo)).rejects.toThrow('crash');
     const progress = await advanceDemoRun(input(h), h.demo);
     expect(progress.ready).toBe(true);
-    expect(h.customers).toHaveLength(8);
-    for (let n = 1; n <= 8; n++) {
-      const marker = demoMarker(progress.runId, n);
+    expect(h.customers).toHaveLength(10);
+    for (const spec of DEMO_REQUESTS) {
+      const marker = demoMarker(progress.runId, spec.n);
       expect(h.customers.filter((request) => request.description.includes(marker))).toHaveLength(1);
     }
   });
@@ -107,7 +108,7 @@ describe('setup', () => {
     const eu = h.customers.filter((request) => request.projectKey === EU_PROJECT_KEY);
     const rma = h.customers.filter((request) => request.projectKey === 'RMA');
     expect(eu).toHaveLength(2);
-    expect(rma).toHaveLength(6);
+    expect(rma).toHaveLength(8);
     const serialField = mapping.fields.serial ?? '';
     expect(eu.map((request) => request.fields[serialField]).sort()).toEqual([
       'VH3-B2609-00415',
@@ -117,6 +118,33 @@ describe('setup', () => {
     const proposal = await h.deps.getProposal(inv.latestProposalId ?? '');
     expect(proposal?.estimate.proposedCents).toBe(333_000);
     expect((await h.deps.getConfig())?.mapping.projectIds).toContain('p-rmaeu');
+  });
+
+  it('creates lot B26-10 with two requests so the shared part batch is suspected', async () => {
+    const h = harness({ seeded: false });
+    const progress = await advanceDemoRun(input(h), h.demo);
+    expect(progress.ready).toBe(true);
+    expect(progress.total).toBe(10);
+    const world = await loadWorld(h.deps, h.deps.nowMs());
+    if (!world) throw new Error('missing world');
+    const lot = world.lots.find((item) => item.lotId === 'B26-10');
+    expect(lot).toMatchObject({
+      product: 'VoltHome Charger Gen-3',
+      serialPrefix: 'VH3-B2610-',
+      supplier: 'Northline Components',
+      componentLot: 'NC-RLY-2609',
+      shippedUnits: 160,
+    });
+    expect(world.signals.find((item) => item.lotId === 'B26-10')).toMatchObject({ n: 2, status: 'NORMAL' });
+    const group = world.componentSignals.find((item) => item.lotIds.includes('B26-10'));
+    expect(group).toMatchObject({
+      status: 'SUSPECTED',
+      n: 7,
+      lotIds: ['B26-09', 'B26-10'],
+      atRiskLotIds: ['B26-10'],
+      multiplier: 5,
+    });
+    expect(group?.expectedCount).toBeCloseTo(1.4, 5);
   });
 
   it('deletes RMA-EU only when this run created it', async () => {
@@ -155,7 +183,7 @@ describe('setup', () => {
     const progress = await advanceDemoRun(input(h), h.demo);
     expect(progress.ready).toBe(true);
     const demoIds = (await h.demo.getDemoRun())?.created.map((item) => item.issueId) ?? [];
-    expect(demoIds.length).toBe(8);
+    expect(demoIds.length).toBe(10);
 
     const first = await cleanupDemoRun({ deadlineMs: h.deps.nowMs() + 60_000 }, h.demo);
     expect(first.already).toBe(false);

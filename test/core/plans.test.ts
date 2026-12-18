@@ -125,6 +125,51 @@ describe('planInvestigation edges', () => {
     expect(planned.remedy).toEqual([]);
   });
 
+  it('excludes units built at or after the cut-in and withdraws their guidance', () => {
+    const inv0 = opened();
+    const ledger: LedgerEntry[] = [];
+    const first = planFor(inv0, ledger);
+    const routes = first.remedy.filter(action => action.kind === 'ROUTE_UNIT');
+    expect(new Set(routes.map(action => action.serial))).toEqual(new Set([S('00412'), S('00415'), S('00417')]));
+    const inv = applyAll(inv0, routes, ledger);
+    inv.cutIn = { fromSerial: S('00417'), setBy: 'admin', setAt: T };
+    const again = planFor(inv, ledger);
+    const escape = seed.bySerial(S('00417'));
+    expect(again.guidance[escape.unitId]).toBe('UNDER_REVIEW');
+    expect(again.underReview.find(row => row.unitId === escape.unitId)?.reasonCodes).toEqual(['BUILT_AFTER_FIX']);
+    const withdraw = again.remedy.find(action => action.kind === 'WITHDRAW_GUIDANCE' && action.unitId === escape.unitId);
+    expect(withdraw?.body).toContain('the unit was built after the fix');
+    expect(again.remedy.some(action => action.kind === 'CREATE_REVIEW_TASK' && action.unitId === escape.unitId)).toBe(true);
+    expect(again.remedy.some(action => action.kind === 'ROUTE_UNIT' && action.unitId === escape.unitId)).toBe(false);
+    expect(seed.signal.n).toBe(5);
+    const safety = again.automatic.find(action => action.kind === 'CREATE_SAFETY_REVIEW');
+    expect(safety?.body).toContain(`${S('00417')} · excluded from kit routing`);
+    const linked = again.automatic.filter(action => action.kind === 'LINK_REQUEST');
+    expect(linked.some(action => action.targetIssueId === escape.canonicalIssueId)).toBe(true);
+    expect(linked).toHaveLength(6);
+  });
+
+  it('names a shared part batch on the safety brief', () => {
+    const ran = run(RAWS, CONFIRMATIONS);
+    const decisions = ran.units.map(unit =>
+      decideUnit(unit, unit.lot.status === 'RESOLVED' && unit.lot.lotId === LOT.lotId ? LOT : undefined, policy, T),
+    );
+    const planned = planInvestigation({
+      investigation: opened(),
+      lot: LOT,
+      policy,
+      signal: ran.signal,
+      units: ran.units,
+      decisions,
+      ledger: [],
+      sharedPart: { supplier: 'Northline Components', componentLot: 'NC-RLY-2609' },
+    });
+    const safety = planned.automatic.find(action => action.kind === 'CREATE_SAFETY_REVIEW');
+    expect(safety?.body).toContain(
+      'Shared part batch NC-RLY-2609 from Northline Components. Suspected signal, not a confirmed defect.',
+    );
+  });
+
   it('titles the safety issue as a safety assessment for the lot', () => {
     const planned = planFor(opened(), []);
     const safety = planned.automatic.find(action => action.kind === 'CREATE_SAFETY_REVIEW');

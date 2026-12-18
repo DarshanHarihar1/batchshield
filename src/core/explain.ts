@@ -67,6 +67,7 @@ const RULE_TEXT: Record<ReasonCode, string> = {
   POLICY_REVIEW_DUE: 'the policy is past its review date',
   EVIDENCE_REQUIRED: 'required evidence is missing or unconfirmed',
   ALL_EVIDENCE_CONFIRMED: 'all required evidence is confirmed',
+  BUILT_AFTER_FIX: 'built after the fix — the fix may not have worked',
 };
 
 const ASK_LINE: Partial<Record<EvidenceKey, string>> = {

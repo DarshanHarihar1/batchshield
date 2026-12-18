@@ -2,6 +2,9 @@ import { canSeeSafety } from './lot-status';
 import {
   buildUnits,
   decideUnit,
+  panelSharedSentence,
+  escapeIssueCount,
+  routingDecision,
   diffProposals,
   ticketEvidence,
   type ActionLine,
@@ -48,6 +51,7 @@ export type PartialUnit = {
   serial: string;
   state: UnitState;
   missingKeys: EvidenceKey[];
+  reasonCodes?: ReasonCode[];
 };
 
 export type PanelUnit = {
@@ -81,6 +85,15 @@ export type ActionPreview = {
 
 export type EstimateFocus = 'proposed' | 'applied' | 'underReview' | 'realised';
 
+export type PanelCutIn = {
+  fromSerial: string;
+  effectiveAt?: string;
+  note?: string;
+  setAt: string;
+  /** Role words, never an account id. */
+  setByLabel?: string;
+};
+
 export type PanelContainment = {
   status: ContainmentStatus;
   note?: string;
@@ -89,6 +102,16 @@ export type PanelContainment = {
   setByLabel?: string;
   newReports: number;
   canSet: boolean;
+  /** Present once a fix cut-in is recorded, including zero. */
+  escapeReports?: number;
+  cutIn?: PanelCutIn;
+};
+
+export type PanelShared = {
+  sentence: string;
+  atRisk: boolean;
+  countsOnly: boolean;
+  links: { key: string }[];
 };
 
 export type PanelSafety = {
@@ -109,6 +132,9 @@ export type PanelView =
       canApprove: false;
       supplier?: string;
       componentLot?: string;
+      sharedPart?: PanelShared;
+      /** Counts only. The cut-in serial stays off a partial view. */
+      escapeReports?: number;
       /** Present when the lot is on hold or marked contained. Count only; no ticket keys. */
       containment?: {
         status: 'QUARANTINE' | 'INSPECT_BEFORE_USE' | 'CONTAINED';
@@ -133,6 +159,7 @@ export type PanelView =
         thresholdMultiplier: 3;
       } | null;
       unit: { serial: string; state: UnitState; missingKeys: EvidenceKey[]; ticketKeys: string[] } | null;
+      sharedPart?: PanelShared;
     }
   | {
       partial: false;
@@ -184,6 +211,7 @@ export type PanelView =
       componentLot?: string;
       containment: PanelContainment;
       safety?: PanelSafety;
+      sharedPart?: PanelShared;
     };
 
 function ticketKey(world: World, issueId: string | undefined): string | null {
@@ -206,7 +234,7 @@ function evidenceRows(unit: Unit, tickets: readonly TicketRecord[], extra: reado
   });
 }
 
-function partialUnits(world: World, lotId: string, visible: Set<string>): PartialUnit[] {
+function partialUnits(world: World, lotId: string, visible: Set<string>, investigation: Investigation): PartialUnit[] {
   const tickets = world.tickets.filter((record) => visible.has(record.ticket.issueId));
   const extra = world.extra.filter((item) => visible.has(item.issueId));
   const built = buildUnits(tickets.map((record) => record.ticket), extra, world.lots, world.installationId);
@@ -215,8 +243,13 @@ function partialUnits(world: World, lotId: string, visible: Set<string>): Partia
   const rows: PartialUnit[] = [];
   for (const unit of built.units) {
     if (unit.lot.status !== 'RESOLVED' || unit.lot.lotId !== lotId) continue;
-    const decision = decideUnit(unit, lot, policy, world.nowIso);
-    rows.push({ serial: unit.serial, state: decision.state, missingKeys: decision.missingKeys });
+    const decision = routingDecision(unit, decideUnit(unit, lot, policy, world.nowIso), investigation);
+    rows.push({
+      serial: unit.serial,
+      state: decision.state,
+      missingKeys: decision.missingKeys,
+      reasonCodes: decision.reasonCodes,
+    });
   }
   rows.sort((a, b) => a.serial.localeCompare(b.serial));
   return rows;
@@ -361,6 +394,48 @@ export function proposalStatus(
   return 'PENDING';
 }
 
+/** Suspected shared part batch for this lot. Counts only when any member lot is partly hidden. */
+async function sharedPartFor(
+  deps: AppDeps,
+  world: World,
+  lotId: string | undefined,
+): Promise<{ sharedPart: PanelShared } | Record<string, never>> {
+  if (!lotId) return {};
+  const group = world.componentSignals.find(
+    (item) => item.status === 'SUSPECTED' && item.lotIds.includes(lotId),
+  );
+  if (!group) return {};
+  let countsOnly = false;
+  for (const memberId of group.lotIds) {
+    if (!(await seesEveryUnitIssue(deps, world, memberId))) {
+      countsOnly = true;
+      break;
+    }
+  }
+  const links: { key: string }[] = [];
+  if (!countsOnly) {
+    for (const memberId of group.lotIds) {
+      if (memberId === lotId) continue;
+      const investigationId = await deps.getOpenInvestigationId(memberId);
+      const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
+      if (!stored || stored.status !== 'OPEN') continue;
+      const key = stored.investigationIssueKey;
+      const id = stored.investigationIssueId;
+      if (!key || !id) continue;
+      if (!(await deps.canSeeIssue(id))) continue;
+      links.push({ key });
+    }
+  }
+  return {
+    sharedPart: {
+      sentence: panelSharedSentence(group, lotId, countsOnly),
+      atRisk: group.atRiskLotIds.includes(lotId),
+      countsOnly,
+      links,
+    },
+  };
+}
+
 export async function panelView(issueId: string, accountId: string, deps: AppDeps): Promise<PanelView> {
   const nowMs = deps.nowMs();
   const snapshot = await recompute(deps, { nowMs, runAutomatic: true, deadlineMs: nowMs + RECOMPUTE_BUDGET_MS });
@@ -392,11 +467,13 @@ export async function panelView(issueId: string, accountId: string, deps: AppDep
       partial: true,
       visibleCount,
       totalCount: all.length,
-      units: partialUnits(world, lotId, visible),
+      units: partialUnits(world, lotId, visible, view.investigation),
       canApprove: false,
       ...(lot.supplier ? { supplier: lot.supplier } : {}),
       ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
       ...(hold ? { containment: hold } : {}),
+      ...(await sharedPartFor(deps, world, lotId)),
+      ...escapeReportsOf(world, lotId, view.investigation),
     };
   }
 
@@ -421,14 +498,15 @@ async function emptyView(
     thresholdUnits: 3 as const,
     thresholdMultiplier: 3 as const,
   } : null;
-  if (!owned) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null };
+  const shared = await sharedPartFor(deps, world, lot?.lotId);
+  if (!owned) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null, ...shared };
   const visible = await deps.visibleIssueIds(owned.issueIds);
-  if (!visible.has(issueId)) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null };
+  if (!visible.has(issueId)) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null, ...shared };
   const tickets = world.tickets.filter((record) => visible.has(record.ticket.issueId) && owned.issueIds.includes(record.ticket.issueId));
   const extra = world.extra.filter((item) => visible.has(item.issueId) && owned.issueIds.includes(item.issueId));
   const built = buildUnits(tickets.map((record) => record.ticket), extra, world.lots, world.installationId);
   const unit = built.units.find((item) => item.issueIds.includes(issueId));
-  if (!unit) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null };
+  if (!unit) return { partial: false, state: 'NO_SIGNAL', signal: summary, unit: null, ...shared };
   const policy = lot ? world.policies.get(lot.componentFamily) : undefined;
   const decision = decideUnit(unit, lot, policy, world.nowIso);
   return {
@@ -436,6 +514,7 @@ async function emptyView(
     state: 'NO_SIGNAL',
     signal: summary,
     unit: { serial: unit.serial, state: decision.state, missingKeys: decision.missingKeys, ticketKeys: unit.ticketKeys },
+    ...shared,
   };
 }
 
@@ -466,7 +545,11 @@ async function fullViewOf(
   const canApprove = approver && !busy && status === 'PENDING' && plan.remedy.length > 0;
   const canContinue = approver && !busy && matches && runnable.length > 0;
 
-  const decisionById = new Map(world.decisions.map((decision) => [decision.unitId, decision]));
+  const unitById = new Map(world.units.map((unit) => [unit.unitId, unit]));
+  const decisionById = new Map(world.decisions.map((decision) => {
+    const unit = unitById.get(decision.unitId);
+    return [decision.unitId, unit ? routingDecision(unit, decision, investigation) : decision] as const;
+  }));
   const inLot = world.units.filter((unit) => unit.lot.status === 'RESOLVED' && unit.lot.lotId === lot.lotId);
   const counts = { eligible: 0, excluded: 0, needsEvidence: 0, notCovered: 0, units: inLot.length, requests: 0 };
   for (const unit of inLot) {
@@ -601,6 +684,7 @@ async function fullViewOf(
     ...(lot.supplier ? { supplier: lot.supplier } : {}),
     ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
     containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
+    ...(await sharedPartFor(deps, world, lot.lotId)),
     ...(await canSeeSafety(deps, investigation) ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt) } : {}),
   };
 }
@@ -661,7 +745,33 @@ function containmentOf(
   if (stored?.setAt) view.setAt = stored.setAt;
   const label = whoSet(policy, stored);
   if (label) view.setByLabel = label;
+  const cut = cutInOf(investigation, policy);
+  if (cut) {
+    view.cutIn = cut;
+    view.escapeReports = escapeIssueCount(world.units, lotId, cut.fromSerial);
+  }
   return view;
+}
+
+function cutInOf(investigation: Investigation, policy: Policy | undefined): PanelCutIn | undefined {
+  const stored = investigation.cutIn;
+  if (!stored?.fromSerial) return undefined;
+  const view: PanelCutIn = { fromSerial: stored.fromSerial, setAt: stored.setAt };
+  if (stored.effectiveAt) view.effectiveAt = stored.effectiveAt;
+  if (stored.note) view.note = stored.note;
+  const label = whoSet(policy, stored);
+  if (label) view.setByLabel = label;
+  return view;
+}
+
+function escapeReportsOf(
+  world: World,
+  lotId: string,
+  investigation: Investigation,
+): { escapeReports: number } | Record<string, never> {
+  const fromSerial = investigation.cutIn?.fromSerial;
+  if (!fromSerial) return {};
+  return { escapeReports: escapeIssueCount(world.units, lotId, fromSerial) };
 }
 
 function holdBanner(
