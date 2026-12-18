@@ -590,7 +590,7 @@ const App = () => {
         {demoStatus === 'Demo ready' ? (
           <Stack space="space.100">
             <Text>Demo ready. Open the investigation, then try one request that is not part of the demo.</Text>
-            <Text>To see a fix that did not hold, record the fix from serial VH3-B2609-00420 on a B26-09 request. Unit 00421 then shows as built after the fix.</Text>
+            <Text>To see a fix that did not hold, record the fix from serial VH3-B2609-00420 on a B26-09 request. Units from 00421 on then show as built after the fix and stay in the safety scope.</Text>
             {investigationKey ? (
               <Link href={`/browse/${investigationKey}`}>{`Open investigation ${investigationKey}`}</Link>
             ) : null}
