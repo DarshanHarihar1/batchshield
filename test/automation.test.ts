@@ -41,7 +41,7 @@ describe('automation lot status', () => {
 
     expect(status.lotId).toBe(LOT_ID);
     expect(status.signal).toBe('suspected');
-    expect(status.multiplier).toBeCloseTo(8.333, 2);
+    expect(status.multiplier).toBe(8.3);
     expect(status.hold).toBe('quarantine');
     expect(status.investigationKey).toBe(inv.investigationIssueKey);
     expect(status.summary).toBe('Lot B26-09 is a suspected signal, not a confirmed defect, and the hold is quarantine.');

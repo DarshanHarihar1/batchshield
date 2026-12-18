@@ -98,7 +98,7 @@ export async function automationLotStatus(
   const spoken = signalWord(signal.status);
   const hold = holdWord(investigation?.containment?.status);
   const multiplier = typeof signal.multiplier === 'number' && Number.isFinite(signal.multiplier) && spoken !== 'not enough data'
-    ? signal.multiplier
+    ? Math.round(signal.multiplier * 10) / 10
     : null;
 
   return {
