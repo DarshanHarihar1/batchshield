@@ -507,7 +507,7 @@ function lotReports(units: readonly Unit[], lotId: string): { reports: number; s
   for (const unit of units) {
     if (unit.lot.status !== 'RESOLVED' || unit.lot.lotId !== lotId) continue;
     if (unit.issueIds.length === 0) continue;
-    reports += unit.issueIds.length;
+    reports += 1; // one per reported unit, matching the signal count (a repeat request on a serial is not a second unit)
     serials.push(unit.serial);
   }
   serials.sort();

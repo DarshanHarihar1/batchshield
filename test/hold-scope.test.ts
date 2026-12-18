@@ -257,3 +257,17 @@ describe('hold certificate', () => {
     expect(parseHoldRangeText('B26-09 VH3-B2609-00400', lots)).toEqual({ ok: false, reason: 'BAD_RANGE' });
   });
 });
+
+describe('report count', () => {
+  it('counts a serial with two requests once', () => {
+    const repeat = { ...unit('B26-09', 'VH3-B2609-00412'), issueIds: ['a', 'b'] };
+    const cert = certifyHold({
+      lots: [lot()],
+      units: [repeat, unit('B26-09', 'VH3-B2609-00415')],
+      componentSignals: [],
+      investigation: investigation(),
+      ranges: [],
+    });
+    expect(cert.required[0]?.reports).toBe(2);
+  });
+});
