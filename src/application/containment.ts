@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import {
+  certifyHold,
   normalizeSerial,
+  parseHoldRanges,
+  presentHold,
   resolveLot,
   strictIso,
   type Containment,
   type ContainmentStatus,
   type CutIn,
+  type HoldRange,
   type Policy,
   type SafetyDecision,
   type SafetyDecisionStatus,
@@ -15,7 +19,8 @@ import { loadWorld, lotIdForIssue, seesEveryUnitIssue, type World } from './reco
 
 export type HoldResult =
   | { ok: true }
-  | { ok: false; reason: 'NOT_ALLOWED' | 'NOT_VISIBLE' | 'BAD_STATUS' | 'BAD_NOTE' | 'NO_INVESTIGATION' | 'BUSY' };
+  | { ok: false; reason: 'NOT_ALLOWED' | 'NOT_VISIBLE' | 'BAD_STATUS' | 'BAD_NOTE' | 'BAD_RANGE' | 'NO_INVESTIGATION' | 'BUSY' }
+  | { ok: false; reason: 'GAP'; gaps: string[] };
 
 export type CutInResult =
   | { ok: true }
@@ -66,7 +71,7 @@ async function openForIssue(issueId: string, deps: AppDeps) {
 }
 
 export async function setContainment(
-  input: { status: unknown; note?: unknown },
+  input: { status: unknown; note?: unknown; ranges?: unknown; gapReason?: unknown },
   issueId: string,
   accountId: string,
   deps: AppDeps,
@@ -77,11 +82,20 @@ export async function setContainment(
   const status = input.status as ContainmentStatus;
   const noted = noteOf(input.note);
   if (!noted.ok) return { ok: false, reason: 'BAD_NOTE' };
+  const reason = noteOf(input.gapReason);
+  if (!reason.ok) return { ok: false, reason: 'BAD_NOTE' };
 
   const opened = await openForIssue(issueId, deps);
   if (!opened) return { ok: false, reason: 'NO_INVESTIGATION' };
   if (!opened.policy || !canHold(opened.policy, accountId)) return { ok: false, reason: 'NOT_ALLOWED' };
   if (!(await seesEveryUnitIssue(deps, opened.world, opened.lotId))) return { ok: false, reason: 'NOT_VISIBLE' };
+
+  let parsedRanges: HoldRange[] | undefined;
+  if (status !== 'NONE' && input.ranges !== undefined) {
+    const parsed = parseHoldRanges(input.ranges, opened.world.lots);
+    if (!parsed.ok) return { ok: false, reason: 'BAD_RANGE' };
+    parsedRanges = parsed.ranges;
+  }
 
   const owner = randomUUID();
   const got = await deps.acquireLock(opened.investigation.investigationId, owner, deps.nowMs());
@@ -89,6 +103,7 @@ export async function setContainment(
   try {
     const fresh = await deps.getInvestigation(opened.investigation.investigationId);
     if (!fresh || fresh.status !== 'OPEN') return { ok: false, reason: 'NO_INVESTIGATION' };
+    const ranges = status === 'NONE' ? [] : (parsedRanges ?? fresh.containment?.ranges ?? []);
     const containment: Containment = {
       status,
       setBy: accountId,
@@ -96,11 +111,33 @@ export async function setContainment(
       setAt: new Date(deps.nowMs()).toISOString(),
       ...(noted.note ? { note: noted.note } : {}),
     };
+    if (status !== 'NONE') {
+      const certificate = certifyHold({
+        lots: opened.world.lots,
+        units: opened.world.units,
+        componentSignals: opened.world.componentSignals,
+        investigation: fresh,
+        ranges,
+      });
+      if (!certificate.complete && !reason.note) {
+        const hidden = await rangesHidden(deps, opened.world, certificate.required.map((row) => row.lotId));
+        return { ok: false, reason: 'GAP', gaps: presentHold(certificate, ranges, hidden).gaps };
+      }
+      if (ranges.length > 0) containment.ranges = ranges;
+      if (!certificate.complete && reason.note) containment.gapReason = reason.note;
+    }
     await deps.putInvestigation({ ...fresh, containment });
     return { ok: true };
   } finally {
     await deps.releaseLock(opened.investigation.investigationId, owner);
   }
+}
+
+async function rangesHidden(deps: AppDeps, world: World, lotIds: readonly string[]): Promise<boolean> {
+  for (const lotId of lotIds) {
+    if (!(await seesEveryUnitIssue(deps, world, lotId))) return true;
+  }
+  return false;
 }
 
 export async function setCutIn(

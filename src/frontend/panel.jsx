@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Box,
   Button,
+  Checkbox,
   ErrorMessage,
   Form,
   Heading,
@@ -95,6 +96,7 @@ const REASON_TEXT = {
   NOT_ALLOWED: 'You cannot change this.',
   BAD_STATUS: 'Choose one of the listed options.',
   BAD_NOTE: 'Keep the note under 500 characters.',
+  BAD_RANGE: 'That range is not valid. Use a whole lot, or a from serial and a to serial in the same lot.',
   NO_INVESTIGATION: 'There is no open investigation for this request.',
   BAD_SERIAL: 'That serial is not in this lot.',
   BAD_DATE: 'Enter the date as YYYY-MM-DD.',
@@ -159,6 +161,39 @@ function readValue(event) {
     if (event.target && typeof event.target.value === 'string') return event.target.value;
   }
   return '';
+}
+
+function readChecked(event) {
+  if (event && typeof event === 'object') {
+    if (typeof event.checked === 'boolean') return event.checked;
+    const target = event.target || event.currentTarget;
+    if (target && typeof target.checked === 'boolean') return target.checked;
+  }
+  return false;
+}
+
+function rangeRows(containment) {
+  const stored = containment && Array.isArray(containment.ranges) ? containment.ranges : [];
+  if (stored.length === 0) {
+    const first = containment && Array.isArray(containment.lotChoices) ? containment.lotChoices[0] : null;
+    return [{ id: 1, lotId: first ? first.lotId : '', whole: true, from: '', to: '' }];
+  }
+  return stored.map((range, index) => ({
+    id: index + 1,
+    lotId: range.lotId || '',
+    whole: !range.fromSerial && !range.toSerial,
+    from: range.fromSerial || '',
+    to: range.toSerial || '',
+  }));
+}
+
+function rowToRange(row) {
+  if (!row.lotId) return null;
+  if (row.whole) return { lotId: row.lotId };
+  const fromSerial = row.from.trim();
+  const toSerial = row.to.trim();
+  if (!fromSerial || !toSerial) return { lotId: row.lotId, fromSerial: fromSerial || '-', toSerial: toSerial || undefined };
+  return { lotId: row.lotId, fromSerial, toSerial };
 }
 
 function optionOf(options, value) {
@@ -508,6 +543,7 @@ const App = () => {
   const [holdNote, setHoldNote] = useState('');
   const [noteDirty, setNoteDirty] = useState(false);
   const [holdError, setHoldError] = useState('');
+  const [holdGaps, setHoldGaps] = useState([]);
   const [holdPlain, setHoldPlain] = useState(false);
   const [safetyError, setSafetyError] = useState('');
   const [safetyPlain, setSafetyPlain] = useState(false);
@@ -525,6 +561,7 @@ const App = () => {
     setNoteDirty(false);
     setHoldNote('');
     setHoldError('');
+    setHoldGaps([]);
     setHoldPlain(false);
     setSafetyError('');
     setSafetyPlain(false);
@@ -636,15 +673,23 @@ const App = () => {
     }
   };
 
-  const onContainment = async (status) => {
+  const onContainment = async (input) => {
     if (!view || !view.containment || pendingRef.current) return;
     pendingRef.current = 'hold';
     setPending('hold');
     setHoldError('');
+    setHoldGaps([]);
     setHoldPlain(false);
     const note = noteDirty ? holdNote : (view.containment.note || '');
+    const payload = { status: input.status, note };
+    if (input.ranges !== undefined) payload.ranges = input.ranges;
+    if (typeof input.gapReason === 'string') payload.gapReason = input.gapReason;
     try {
-      const result = await invoke('bsSetContainment', { status, note });
+      const result = await invoke('bsSetContainment', payload);
+      if (result && result.reason === 'GAP') {
+        setHoldGaps(Array.isArray(result.gaps) ? result.gaps : []);
+        return;
+      }
       await refresh();
       if (result && result.ok === false) {
         setHoldPlain(result.reason === 'NOT_ALLOWED');
@@ -811,6 +856,7 @@ const App = () => {
           noteToken={noteToken}
           showDetails={showDetails}
           holdError={holdError}
+          holdGaps={holdGaps}
           holdPlain={holdPlain}
           safetyError={safetyError}
           safetyPlain={safetyPlain}
@@ -996,6 +1042,7 @@ function Investigation({
   noteToken,
   showDetails,
   holdError,
+  holdGaps,
   holdPlain,
   safetyError,
   safetyPlain,
@@ -1072,6 +1119,7 @@ function Investigation({
         onSet={onContainment}
         onCutIn={onCutIn}
         error={holdError}
+        gaps={holdGaps}
         plainError={holdPlain}
       />
 
@@ -1119,13 +1167,58 @@ function fieldError(error, plainErrorFlag) {
   return <ErrorMessage>{error}</ErrorMessage>;
 }
 
-function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNote, onSet, onCutIn, error, plainError: plain }) {
+function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNote, onSet, onCutIn, error, gaps, plainError: plain }) {
   const cut = containment && containment.cutIn ? containment.cutIn : null;
+  const cert = containment && containment.certificate ? containment.certificate : null;
+  const countsOnly = !!(cert && cert.countsOnly);
+  const initialRows = rangeRows(containment);
   const [status, setStatus] = useState(containment ? containment.status : 'NONE');
   const [serial, setSerial] = useState(cut && cut.fromSerial ? cut.fromSerial : '');
   const [cutDate, setCutDate] = useState(cut && cut.effectiveAt ? String(cut.effectiveAt).slice(0, 10) : '');
   const [cutNote, setCutNote] = useState(cut && cut.note ? cut.note : '');
+  const [rows, setRows] = useState(initialRows);
+  const [rowToken, setRowToken] = useState(0);
+  const nextRowId = useRef(initialRows.reduce((max, row) => Math.max(max, row.id), 0) + 1);
+  const [gapReason, setGapReason] = useState('');
+  const [gapDirty, setGapDirty] = useState(false);
   if (!containment) return null;
+  const lotOptions = (containment.lotChoices || []).map((choice) => ({ label: choice.label, value: choice.lotId }));
+  const shownGaps = Array.isArray(gaps) ? gaps : [];
+  const storedReason = cert && cert.gapReason ? cert.gapReason : '';
+  const saveHold = () => {
+    const input = {
+      status,
+      gapReason: gapDirty ? gapReason : storedReason,
+    };
+    if (!countsOnly) input.ranges = rows.map(rowToRange).filter(Boolean);
+    onSet(input);
+  };
+  const addRange = () => {
+    if (rows.length >= 20) return;
+    const id = nextRowId.current;
+    nextRowId.current += 1;
+    const first = lotOptions[0];
+    setRows((current) => [...current, { id, lotId: first ? first.value : '', whole: true, from: '', to: '' }]);
+  };
+  const holdCertified = () => {
+    const certified = cert && Array.isArray(cert.certifiedRanges) ? cert.certifiedRanges : [];
+    if (certified.length === 0) return;
+    const next = certified.map((range, index) => ({
+      id: index + 1,
+      lotId: range.lotId,
+      whole: !range.fromSerial && !range.toSerial,
+      from: range.fromSerial || '',
+      to: range.toSerial || '',
+    }));
+    nextRowId.current = next.length + 1;
+    setRows(next);
+    setRowToken((token) => token + 1);
+    onSet({
+      status: status && status !== 'NONE' ? status : 'QUARANTINE',
+      ranges: next.map(rowToRange).filter(Boolean),
+      gapReason: '',
+    });
+  };
   return (
     <Card title="Containment">
       <Inline>
@@ -1182,6 +1275,22 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
           </Inline>
         </Stack>
       ) : null}
+      {cert ? (
+        <Stack space="space.050">
+          <Inline space="space.100" alignBlock="center">
+            <Lozenge appearance={cert.complete && cert.minimal ? 'success' : 'moved'}>
+              {cert.complete ? (cert.minimal ? 'Certified' : 'Over-held') : 'Gap'}
+            </Lozenge>
+            <Text>{cert.headline}</Text>
+          </Inline>
+          {cert.fixNote ? <Text>{cert.fixNote}</Text> : null}
+          {(cert.gaps || []).map((line, index) => <Text key={`gap-${index}`}>{line}</Text>)}
+          {(cert.overHolds || []).map((line, index) => <Text key={`over-${index}`}>{line}</Text>)}
+          {(cert.required || []).map((line, index) => <Text key={`need-${index}`}>{line}</Text>)}
+          {(cert.held || []).map((line, index) => <Text key={`held-${index}`}>{`Held: ${line}`}</Text>)}
+          {cert.gapReason ? <Text>{`Reason for the gap: ${cert.gapReason}`}</Text> : null}
+        </Stack>
+      ) : null}
       {canEdit ? (
         <Stack space="space.100">
           <Label labelFor="bs-hold-status">Hold</Label>
@@ -1192,6 +1301,57 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
             isDisabled={busy}
             onChange={(next) => setStatus(readValue(next))}
           />
+          {countsOnly ? (
+            <Text>Some lots in the required scope are hidden, so the ranges can't be edited here.</Text>
+          ) : rows.map((row) => (
+            <Stack key={`range-${row.id}-${rowToken}`} space="space.100">
+              <Label labelFor={`bs-range-lot-${row.id}`}>Lot</Label>
+              <Select
+                id={`bs-range-lot-${row.id}`}
+                options={lotOptions}
+                value={optionOf(lotOptions, row.lotId)}
+                isDisabled={busy}
+                onChange={(next) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, lotId: readValue(next) } : item))}
+              />
+              <Checkbox
+                label="Whole lot"
+                isChecked={row.whole}
+                isDisabled={busy}
+                onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, whole: readChecked(event) } : item))}
+              />
+              {row.whole ? null : (
+                <>
+                  <Label labelFor={`bs-range-from-${row.id}`}>From serial</Label>
+                  <Textfield
+                    id={`bs-range-from-${row.id}`}
+                    key={`from-${row.id}-${rowToken}`}
+                    defaultValue={row.from}
+                    isDisabled={busy}
+                    onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, from: readValue(event) } : item))}
+                  />
+                  <Label labelFor={`bs-range-to-${row.id}`}>To serial</Label>
+                  <Textfield
+                    id={`bs-range-to-${row.id}`}
+                    key={`to-${row.id}-${rowToken}`}
+                    defaultValue={row.to}
+                    isDisabled={busy}
+                    onChange={(event) => setRows((current) => current.map((item) => item.id === row.id ? { ...item, to: readValue(event) } : item))}
+                  />
+                </>
+              )}
+              {rows.length > 1 ? (
+                <Button isDisabled={busy} onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}>Remove range</Button>
+              ) : null}
+            </Stack>
+          ))}
+          {countsOnly ? null : (
+            <Inline space="space.100">
+              <Button isDisabled={busy || rows.length >= 20} onClick={addRange}>Add range</Button>
+              {cert && cert.certifiedRanges && cert.certifiedRanges.length > 0 ? (
+                <Button isDisabled={busy} onClick={holdCertified}>Hold the certified scope</Button>
+              ) : null}
+            </Inline>
+          )}
           <Label labelFor="bs-hold-note">Note</Label>
           <Textfield
             id="bs-hold-note"
@@ -1200,9 +1360,29 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
             isDisabled={busy}
             onChange={(event) => onNote(readValue(event))}
           />
+          {shownGaps.length > 0 ? (
+            <SectionMessage appearance="error" title="The hold leaves a gap">
+              {shownGaps.map((line, index) => <Text key={`save-gap-${index}`}>{line}</Text>)}
+            </SectionMessage>
+          ) : null}
+          {shownGaps.length > 0 || storedReason ? (
+            <>
+              <Label labelFor="bs-gap-reason">Reason for leaving a gap</Label>
+              <Textfield
+                id="bs-gap-reason"
+                key={`gap-${noteKey || 'none'}-${shownGaps.length}`}
+                defaultValue={storedReason}
+                isDisabled={busy}
+                onChange={(event) => {
+                  setGapDirty(true);
+                  setGapReason(readValue(event));
+                }}
+              />
+            </>
+          ) : null}
           {fieldError(error, plain)}
           <Stack alignInline="start">
-            <Button appearance="primary" isDisabled={busy || !status} onClick={() => onSet(status)}>Save hold</Button>
+            <Button appearance="primary" isDisabled={busy || !status} onClick={saveHold}>Save hold</Button>
           </Stack>
         </Stack>
       ) : (

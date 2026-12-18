@@ -76,7 +76,11 @@ describe('shared part batch', () => {
     }]);
 
     const status = await lotStatus({}, h.deps);
-    expect(status.message).toBe(`1 suspected lot: B26-09, 5 units, 8.3× expected. ${AGENT}`);
+    expect(status.message).toBe(`1 suspected lot: B26-09, 5 units, 8.3× expected. ${AGENT} Not complete: 2 gaps`);
+    if (suspected.containment?.certificate) {
+      expect(suspected.containment.certificate.headline).toBe('Not complete: 2 gaps');
+      expect(suspected.containment.certificate.countsOnly).toBe(false);
+    }
   });
 
   it('gives a restricted viewer counts only, with no lot ids, serials, or hidden keys', async () => {
@@ -113,8 +117,13 @@ describe('shared part batch', () => {
     expect(batch).not.toContain('VH3-');
 
     const status = await lotStatus({}, h.deps);
-    expect(status.message).toBe(`1 suspected lot: B26-09, 5 units, 8.3× expected. ${AGENT_COUNTS}`);
+    expect(status.message).toBe(`1 suspected lot: B26-09, 5 units, 8.3× expected. ${AGENT_COUNTS} Not complete: 2 gaps`);
     expect(status.message).not.toContain('B25-11');
+    expect(view.containment.certificate?.countsOnly).toBe(true);
+    const certificate = JSON.stringify(view.containment.certificate);
+    expect(certificate).not.toContain('B25-11');
+    expect(certificate).not.toContain('B26-09');
+    expect(certificate).not.toContain('VH3-');
     expect(status.message).not.toContain('VH3-');
     expect(status.message).not.toContain(key);
   });

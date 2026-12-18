@@ -218,7 +218,7 @@ describe('containment and safety decision', () => {
     });
     h.deps.getActivePolicy = original;
 
-    expect(await setContainment({ status: 'QUARANTINE', note: '  Hold the relays.  ' }, '20001', 'owner', h.deps)).toEqual({
+    expect(await setContainment({ status: 'QUARANTINE', note: '  Hold the relays.  ', ranges: [{ lotId: 'B26-09' }] }, '20001', 'owner', h.deps)).toEqual({
       ok: true,
     });
     expect((await h.lot()).containment).toMatchObject({
@@ -227,7 +227,7 @@ describe('containment and safety decision', () => {
       setBy: 'owner',
     });
 
-    expect(await setContainment({ status: 'INSPECT_BEFORE_USE', note: '   ' }, '20001', 'approver', h.deps)).toEqual({
+    expect(await setContainment({ status: 'INSPECT_BEFORE_USE', note: '   ', ranges: [{ lotId: 'B26-09' }] }, '20001', 'approver', h.deps)).toEqual({
       ok: true,
     });
     const cleared = (await h.lot()).containment;
@@ -235,7 +235,7 @@ describe('containment and safety decision', () => {
     expect(cleared?.note).toBeUndefined();
     expect(cleared?.setBy).toBe('approver');
 
-    expect(await setContainment({ status: 'CONTAINED', note: 'Boxed' }, '20001', 'safety', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'CONTAINED', note: 'Boxed', ranges: [{ lotId: 'B26-09' }] }, '20001', 'safety', h.deps)).toEqual({ ok: true });
     expect(await setSafetyDecision({ status: 'POSSIBLE_REPORTABLE' }, '20001', 'safety', h.deps)).toEqual({ ok: true });
     const chosen = await h.lot();
     expect(chosen.containment).toMatchObject({ status: 'CONTAINED', note: 'Boxed', setBy: 'safety' });
@@ -273,7 +273,7 @@ describe('containment and safety decision', () => {
       reason: 'BUSY',
     });
     await h.deps.releaseLock(investigationId, 'tester');
-    expect(await setContainment({ status: 'QUARANTINE' }, '20001', 'owner', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'QUARANTINE', ranges: [{ lotId: 'B26-09' }] }, '20001', 'owner', h.deps)).toEqual({ ok: true });
     expect((await h.lot()).containment?.status).toBe('QUARANTINE');
   });
 
@@ -282,7 +282,7 @@ describe('containment and safety decision', () => {
     await recomputeNow(h.deps);
     expect((await h.lot()).containment).toBeUndefined();
     expect((await h.lot()).safetyDecision).toBeUndefined();
-    expect(await setContainment({ status: 'CONTAINED', note: 'Person chose this' }, '20001', 'admin', h.deps)).toEqual({
+    expect(await setContainment({ status: 'CONTAINED', note: 'Person chose this', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({
       ok: true,
     });
     expect(await setSafetyDecision({ status: 'NOT_SAFETY' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
@@ -295,7 +295,7 @@ describe('containment and safety decision', () => {
   it('counts new reports after the hold, including a request outside the signal', async () => {
     const h = harness();
     await recomputeNow(h.deps);
-    expect(await setContainment({ status: 'QUARANTINE' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'QUARANTINE', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({ ok: true });
     const stored = await h.lot();
     if (!stored.containment) throw new Error('missing hold');
     await h.putInvestigation({
@@ -322,6 +322,75 @@ describe('containment and safety decision', () => {
     if (!partial.partial) throw new Error('expected a partial view');
     expect(partial.containment).toMatchObject({ status: 'QUARANTINE', newReports: 5 });
     expect(partial.containment && 'canSet' in partial.containment).toBe(false);
+    expect(partial.containment && 'certificate' in partial.containment).toBe(false);
+  });
+
+  it('refuses a hold that leaves a gap unless a reason is recorded', async () => {
+    const h = await opened();
+    const gap = await setContainment({ status: 'QUARANTINE', ranges: [] }, '20001', 'owner', h.deps);
+    expect(gap).toMatchObject({ ok: false, reason: 'GAP' });
+    if (gap.ok || gap.reason !== 'GAP') throw new Error('expected a gap');
+    expect(gap.gaps[0]).toContain('Gap: B26-09 is not held. Its 120 units are the suspected lot');
+    expect((await h.lot()).containment).toBeUndefined();
+
+    expect(await setContainment({ status: 'QUARANTINE', ranges: [{ lotId: 'NOPE' }] }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_RANGE',
+    });
+    expect(await setContainment({
+      status: 'QUARANTINE',
+      ranges: [{ lotId: 'B26-09', fromSerial: 'VH3-B2609-00499', toSerial: 'VH3-B2609-00400' }],
+    }, '20001', 'owner', h.deps)).toEqual({ ok: false, reason: 'BAD_RANGE' });
+    expect(await setContainment({
+      status: 'QUARANTINE',
+      ranges: [{ lotId: 'B26-09', fromSerial: 'VH3-B2609-00400' }],
+    }, '20001', 'owner', h.deps)).toEqual({ ok: false, reason: 'BAD_RANGE' });
+    expect(await setContainment({ status: 'QUARANTINE', gapReason: 'x'.repeat(501) }, '20001', 'owner', h.deps)).toEqual({
+      ok: false,
+      reason: 'BAD_NOTE',
+    });
+
+    expect(await setContainment({
+      status: 'QUARANTINE',
+      ranges: [],
+      gapReason: '  Waiting on the warehouse.  ',
+    }, '20001', 'owner', h.deps)).toEqual({ ok: true });
+    expect((await h.lot()).containment).toMatchObject({
+      status: 'QUARANTINE',
+      gapReason: 'Waiting on the warehouse.',
+    });
+    expect((await h.lot()).containment?.ranges).toBeUndefined();
+
+    const refused = await setContainment({ status: 'INSPECT_BEFORE_USE', note: 'Still held' }, '20001', 'owner', h.deps);
+    expect(refused).toMatchObject({ ok: false, reason: 'GAP' });
+    expect((await h.lot()).containment?.status).toBe('QUARANTINE');
+
+    expect(await setContainment({
+      status: 'INSPECT_BEFORE_USE',
+      note: 'Still held',
+      gapReason: 'Waiting on the warehouse.',
+    }, '20001', 'owner', h.deps)).toEqual({ ok: true });
+    expect((await h.lot()).containment?.ranges).toBeUndefined();
+    expect((await h.lot()).containment?.gapReason).toBe('Waiting on the warehouse.');
+    expect((await h.lot()).containment?.status).toBe('INSPECT_BEFORE_USE');
+
+    expect(await setContainment({ status: 'QUARANTINE', ranges: [{ lotId: 'B26-09' }] }, '20001', 'approver', h.deps)).toEqual({ ok: true });
+    const held = (await h.lot()).containment;
+    expect(held?.ranges).toEqual([{ lotId: 'B26-09' }]);
+    expect(held?.gapReason).toBeUndefined();
+    const view = investigationView(await panelView('20008', 'admin', h.deps));
+    expect(view.containment.certificate?.headline).toBe('Complete and minimal: 120 units across B26-09.');
+    expect(view.containment.certificate?.certifiedRanges).toEqual([{ lotId: 'B26-09' }]);
+    expect(JSON.stringify(view.containment.certificate)).not.toContain('acct-');
+
+    expect(await setContainment({ status: 'CONTAINED', note: 'Boxed' }, '20001', 'approver', h.deps)).toEqual({ ok: true });
+    expect((await h.lot()).containment?.ranges).toEqual([{ lotId: 'B26-09' }]);
+    expect((await h.lot()).containment?.status).toBe('CONTAINED');
+
+    expect(await setContainment({ status: 'NONE' }, '20001', 'owner', h.deps)).toEqual({ ok: true });
+    expect((await h.lot()).containment?.ranges).toBeUndefined();
+    expect((await h.lot()).containment?.gapReason).toBeUndefined();
+    expect((await h.lot()).containment?.status).toBe('NONE');
   });
 });
 
@@ -373,7 +442,7 @@ describe('fix cut-in', () => {
     });
     await h.deps.releaseLock(investigationId, 'tester');
 
-    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold stays' }, '20001', 'approver', h.deps)).toEqual({
+    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold stays', ranges: [{ lotId: 'B26-09' }] }, '20001', 'approver', h.deps)).toEqual({
       ok: true,
     });
     expect(await setCutIn({

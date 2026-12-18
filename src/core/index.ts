@@ -13,3 +13,4 @@ export * from './plans';
 export * from './brief';
 export * from './explain';
 export * from './precedent';
+export * from './hold-scope';

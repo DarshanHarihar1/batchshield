@@ -33,7 +33,7 @@ describe('automation lot status', () => {
   it('reports a suspected lot and its hold', async () => {
     const h = harness();
     await recomputeNow(h.deps);
-    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.' }, '20001', 'admin', h.deps)).toEqual({
+    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({
       ok: true,
     });
     const inv = await h.lot();
@@ -51,9 +51,9 @@ describe('automation lot status', () => {
   it('names the other holds', async () => {
     const h = harness();
     await recomputeNow(h.deps);
-    expect(await setContainment({ status: 'INSPECT_BEFORE_USE' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'INSPECT_BEFORE_USE', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({ ok: true });
     expect(asStatus(await automationLotStatus('rma-1', h.deps)).hold).toBe('inspect before use');
-    expect(await setContainment({ status: 'CONTAINED' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'CONTAINED', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({ ok: true });
     expect(asStatus(await automationLotStatus('RMA-1', h.deps)).hold).toBe('contained');
     expect(await setContainment({ status: 'NONE' }, '20001', 'admin', h.deps)).toEqual({ ok: true });
     expect(asStatus(await automationLotStatus('RMA-1', h.deps)).hold).toBe('none');
@@ -118,7 +118,7 @@ describe('automation lot status', () => {
   it('returns no serials, unit lists, customer text, or money', async () => {
     const h = harness();
     await recomputeNow(h.deps);
-    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.' }, '20001', 'admin', h.deps)).toEqual({
+    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps)).toEqual({
       ok: true,
     });
     const dumped = JSON.stringify(await automationLotStatus('RMA-1', h.deps));
@@ -133,7 +133,7 @@ describe('automation lot status', () => {
 describe('automation manifest', () => {
   it('wires the skill to the agent and the provider to its own action', () => {
     expect(manifest).toMatch(/rovo:skill:\n\s*- key: lot-investigation\n\s*source:\n\s*dir: skills\/lot-investigation/);
-    expect(manifest).toMatch(/dependencies:\n\s*tools:\n\s*- bs-lot-status\n\s*- bs-explain-unit\n\s*- bs-draft-evidence-request\n\s*- bs-safety-brief/);
+    expect(manifest).toMatch(/dependencies:\n\s*tools:\n\s*- bs-lot-status\n\s*- bs-check-hold\n\s*- bs-explain-unit\n\s*- bs-draft-evidence-request\n\s*- bs-safety-brief/);
     expect(manifest).toMatch(/key: bs-agent[\s\S]*?skills:\n\s*- lot-investigation/);
     expect(manifest).toMatch(/automation:actionProvider:\n\s*- key: bs-automation\n\s*actions:\n\s*- bs-auto-lot-status/);
     expect(manifest).toMatch(/- key: bs-auto-lot-status\n\s*name: Get BatchShield lot status\n\s*function: act-auto-lot-status\n\s*actionVerb: GET/);
@@ -144,6 +144,6 @@ describe('automation manifest', () => {
     expect(skill.startsWith('---\nname: lot-investigation\n')).toBe(true);
     const description = skill.match(/^description: (.+)$/m)?.[1] ?? '';
     expect(description.length).toBeGreaterThanOrEqual(50);
-    expect(skill).toContain('allowed-tools: bs-lot-status bs-explain-unit bs-draft-evidence-request bs-safety-brief');
+    expect(skill).toContain('allowed-tools: bs-lot-status bs-check-hold bs-explain-unit bs-draft-evidence-request bs-safety-brief');
   });
 });

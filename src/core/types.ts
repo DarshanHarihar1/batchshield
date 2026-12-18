@@ -423,6 +423,10 @@ export interface Containment {
   /** Display name at the time it was set, for the panel. */
   setByName?: string;
   setAt: ISODateTime;
+  /** Serial ranges this hold covers. Absent means the hold names no units. A range with no ends is the whole lot. */
+  ranges?: { lotId: Id; fromSerial?: string; toSerial?: string }[];
+  /** Why a hold was saved even though the certificate still has a gap. */
+  gapReason?: string;
 }
 
 export type SafetyDecisionStatus = 'NOT_ASSESSED' | 'NOT_SAFETY' | 'POSSIBLE_REPORTABLE';

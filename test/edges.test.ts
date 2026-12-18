@@ -285,7 +285,7 @@ describe('lot status when nothing matches', () => {
     expect(asLotId.lots.map((lot) => lot.lotId)).toEqual(['B25-11']);
 
     const empty = await lotStatus({}, h.deps);
-    expect(empty.message).toBe('1 suspected lot: B26-09, 5 units, 8.3× expected.');
+    expect(empty.message).toBe('1 suspected lot: B26-09, 5 units, 8.3× expected. Not complete: 1 gap');
   });
 
   it('does not reveal the lot of a request or serial the caller cannot open', async () => {

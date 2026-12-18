@@ -149,7 +149,7 @@ resolver.define('bsApprove', async ({ payload, context }) => {
 resolver.define('bsSetContainment', async ({ payload, context }) => {
   const body = payloadOf(payload);
   const result = await setContainment(
-    { status: body.status, note: body.note },
+    { status: body.status, note: body.note, ranges: body.ranges, gapReason: body.gapReason },
     issueIdFrom(context),
     accountIdFrom(context),
     buildDeps(),

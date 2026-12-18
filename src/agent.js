@@ -1,4 +1,5 @@
 import { actionInputFrom, draftEvidenceRequest, explainUnits, resolveAgentRequest, unitsExplained, updateSafetyBrief } from './application/agent';
+import { checkHold as readHold } from './application/hold-check';
 import { lotStatus as readLotStatus } from './application/lot-status';
 import { briefWording, evidenceRequestWording } from './adapters/llm';
 import { buildDeps } from './wiring';
@@ -48,6 +49,21 @@ export async function safetyBrief(payload, context) {
     r.existing
       ? 'The brief already matches the current facts. Nothing new was posted.'
       : `Brief posted on ${r.issueKey}.`);
+}
+
+const HOLD_FAILED = {
+  NO_LOT: 'No lot matches.',
+  NO_INVESTIGATION: 'This lot has no open investigation.',
+  BAD_RANGE: 'That range is not valid.',
+};
+
+export async function checkHold(payload, context) {
+  const { deps, resolved } = await resolvedRequest(payload, context);
+  if (!resolved.ok) return said(resolved, () => '');
+  const ranges = typeof payload?.ranges === 'string' ? payload.ranges : '';
+  const result = await readHold({ ...resolved.request, ranges }, deps);
+  if (!result.ok) return { ...result, message: HOLD_FAILED[result.reason] ?? result.reason };
+  return result;
 }
 
 export async function lotStatus(payload, context) {

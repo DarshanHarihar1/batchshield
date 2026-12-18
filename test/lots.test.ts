@@ -125,7 +125,7 @@ describe('lots page', () => {
     const stored = (await h.deps.listCurrentLots()).find((lot) => lot.lotId === 'B26-09');
     if (!stored) throw new Error('missing lot');
     await h.demo.putLot({ ...stored, supplier: 'Northline Components', componentLot: 'NC-RLY-2609' });
-    await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.' }, '20001', 'admin', h.deps);
+    await setContainment({ status: 'QUARANTINE', note: 'Hold the relays.', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps);
     await setSafetyDecision({ status: 'NOT_SAFETY' }, '20001', 'admin', h.deps);
 
     const page = await lotsOverview(h.deps);
