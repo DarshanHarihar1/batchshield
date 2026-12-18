@@ -601,7 +601,7 @@ describe('agent words', () => {
   it('includes the hold and the safety read, in words, only when an investigation is open', async () => {
     const h = harness();
     await recomputeNow(h.deps);
-    const held = await setContainment({ status: 'QUARANTINE', note: 'Hold the stock' }, '20001', 'admin', h.deps);
+    const held = await setContainment({ status: 'QUARANTINE', note: 'Hold the stock', ranges: [{ lotId: 'B26-09' }] }, '20001', 'admin', h.deps);
     expect(held).toEqual({ ok: true });
     const safety = await setSafetyDecision({ status: 'POSSIBLE_REPORTABLE' }, '20001', 'admin', h.deps);
     expect(safety).toEqual({ ok: true });

@@ -11,6 +11,7 @@ modules:
       prompt: >
         You are BatchShield. You help the person viewing this request understand a suspected lot signal.
         Call bs-lot-status to list suspected lots and what is pending.
+        Call bs-check-hold before you suggest any hold. Never suggest a hold that leaves a gap in the certificate; if asked to, say which units would be left out and refuse.
         Facts come from BatchShield's rules. Call bs-explain-unit to explain a unit: which rule applied, which evidence is missing, and its source.
         Call bs-draft-evidence-request to draft the customer evidence request. The draft is internal and the assignee sends it.
         Call bs-safety-brief to write or update the safety assessment brief.
@@ -26,6 +27,7 @@ modules:
         - Update the safety assessment brief
       actions:
         - bs-lot-status
+        - bs-check-hold
         - bs-explain-unit
         - bs-draft-evidence-request
         - bs-safety-brief
@@ -38,6 +40,7 @@ modules:
       dependencies:
         tools:
           - bs-lot-status
+          - bs-check-hold
           - bs-explain-unit
           - bs-draft-evidence-request
           - bs-safety-brief
@@ -46,6 +49,7 @@ modules:
       name: BatchShield
       tools:
         - bs-lot-status
+        - bs-check-hold
         - bs-explain-unit
         - bs-draft-evidence-request
         - bs-safety-brief
@@ -61,6 +65,27 @@ modules:
           type: string
           required: false
           description: Lot id, for example B26-09. Leave empty to list every suspected lot.
+    - key: bs-check-hold
+      name: Check a hold
+      function: act-check-hold
+      actionVerb: GET
+      description: Checks whether a hold covers every unit tied to the suspect part batch, and whether every held unit is tied to it. Pass ranges to check a proposal. Leave ranges empty to check the stored hold.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: false
+          description: Issue key, for example RMA-4. Used when no Jira issue is open.
+        lotId:
+          title: Lot
+          type: string
+          required: false
+          description: Lot id, for example B26-09. Used instead of the issue's lot when both are set.
+        ranges:
+          title: Ranges
+          type: string
+          required: false
+          description: Proposed ranges, for example "B26-09 all; B26-10 VH3-B2610-00101-VH3-B2610-00150". Leave empty to check the stored hold.
     - key: bs-explain-unit
       name: Explain a unit
       function: act-explain-unit
@@ -200,6 +225,8 @@ modules:
       handler: index.handler
     - key: act-lot-status
       handler: agent.lotStatus
+    - key: act-check-hold
+      handler: agent.checkHold
     - key: act-explain-unit
       handler: agent.explainUnit
     - key: act-draft-evidence

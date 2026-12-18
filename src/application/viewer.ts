@@ -2,9 +2,13 @@ import { canSeeSafety } from './lot-status';
 import {
   buildUnits,
   decideUnit,
+  certifyHold,
   panelSharedSentence,
+  presentHold,
   escapeIssueCount,
   routingDecision,
+  type HoldRange,
+  type HoldView,
   diffProposals,
   ticketEvidence,
   type ActionLine,
@@ -105,6 +109,12 @@ export type PanelContainment = {
   /** Present once a fix cut-in is recorded, including zero. */
   escapeReports?: number;
   cutIn?: PanelCutIn;
+  /** What the hold covers, and what it still leaves out. */
+  certificate?: HoldView;
+  /** Lots the hold editor can name. Suspect lots come first. */
+  lotChoices?: { lotId: string; label: string }[];
+  /** Stored ranges, omitted when a member lot is hidden. */
+  ranges?: HoldRange[];
 };
 
 export type PanelShared = {
@@ -683,7 +693,7 @@ async function fullViewOf(
     changes,
     ...(lot.supplier ? { supplier: lot.supplier } : {}),
     ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
-    containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
+    containment: await containmentOf(deps, world, lot.lotId, investigation, policy, accountId),
     ...(await sharedPartFor(deps, world, lot.lotId)),
     ...(await canSeeSafety(deps, investigation) ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt) } : {}),
   };
@@ -728,13 +738,14 @@ function daysAfterFirstReport(setAt: string, firstReportAt: string | undefined):
   return Math.floor((set - first) / DAY_MS);
 }
 
-function containmentOf(
+async function containmentOf(
+  deps: AppDeps,
   world: World,
   lotId: string,
   investigation: Investigation,
   policy: Policy | undefined,
   accountId: string,
-): PanelContainment {
+): Promise<PanelContainment> {
   const stored = investigation.containment;
   const view: PanelContainment = {
     status: stored?.status ?? 'NONE',
@@ -750,6 +761,34 @@ function containmentOf(
     view.cutIn = cut;
     view.escapeReports = escapeIssueCount(world.units, lotId, cut.fromSerial);
   }
+  const ranges = stored?.ranges ?? [];
+  const certificate = certifyHold({
+    lots: world.lots,
+    units: world.units,
+    componentSignals: world.componentSignals,
+    investigation,
+    ranges,
+  });
+  const memberIds = certificate.required.map((row) => row.lotId);
+  let countsOnly = false;
+  for (const memberId of memberIds) {
+    if (!(await seesEveryUnitIssue(deps, world, memberId))) {
+      countsOnly = true;
+      break;
+    }
+  }
+  const shown = presentHold(certificate, ranges, countsOnly);
+  if (stored?.gapReason) shown.gapReason = stored.gapReason;
+  view.certificate = shown;
+  const suspect = new Set(memberIds);
+  const choices: { lotId: string; label: string }[] = [];
+  for (const lot of world.lots) {
+    if (countsOnly && !(await seesEveryUnitIssue(deps, world, lot.lotId))) continue;
+    choices.push({ lotId: lot.lotId, label: lot.lotId });
+  }
+  choices.sort((a, b) => Number(suspect.has(b.lotId)) - Number(suspect.has(a.lotId)) || a.lotId.localeCompare(b.lotId));
+  view.lotChoices = choices;
+  if (!countsOnly && ranges.length > 0) view.ranges = ranges;
   return view;
 }
 

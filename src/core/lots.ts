@@ -132,7 +132,7 @@ export function serialAtOrAfter(serial: string, fromSerial: string): boolean {
   return value >= from;
 }
 
-function comparableSpan(values: string[]): { digits: bigint[] } | null {
+export function comparableSpan(values: string[]): { digits: bigint[] } | null {
   const parts = values.map(splitTrailingDigits);
   if (parts.some(part => part === null)) return null;
   const parsed = parts as { prefix: string; digits: bigint }[];
@@ -143,7 +143,7 @@ function comparableSpan(values: string[]): { digits: bigint[] } | null {
   return { digits: parsed.map(part => part.digits) };
 }
 
-function splitTrailingDigits(value: string): { prefix: string; digits: bigint } | null {
+export function splitTrailingDigits(value: string): { prefix: string; digits: bigint } | null {
   const match = /^(.*?)(\d+)$/.exec(value);
   const prefix = match?.[1];
   const digits = match?.[2];

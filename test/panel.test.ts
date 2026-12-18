@@ -226,7 +226,7 @@ describe('investigation panel view', () => {
     });
     const names: Record<string, string> = { 'acct-owner': 'Olu Owner', 'acct-safety': 'Sam Safety' };
     h.deps.displayName = async (id: string) => names[id] ?? '';
-    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the lot' }, '20001', 'acct-owner', h.deps)).toEqual({
+    expect(await setContainment({ status: 'QUARANTINE', note: 'Hold the lot', ranges: [{ lotId: 'B26-09' }] }, '20001', 'acct-owner', h.deps)).toEqual({
       ok: true,
     });
     expect(await setSafetyDecision({ status: 'NOT_SAFETY' }, '20001', 'acct-safety', h.deps)).toEqual({ ok: true });
@@ -263,7 +263,7 @@ describe('investigation panel view', () => {
     // Without a stored name the role is shown.
     h.hidden.delete('20005');
     h.deps.displayName = async () => { throw new Error('down'); };
-    expect(await setContainment({ status: 'INSPECT_BEFORE_USE' }, '20001', 'acct-owner', h.deps)).toEqual({ ok: true });
+    expect(await setContainment({ status: 'INSPECT_BEFORE_USE', ranges: [{ lotId: 'B26-09' }] }, '20001', 'acct-owner', h.deps)).toEqual({ ok: true });
     expect(investigationView(await panelView('20001', 'acct-owner', h.deps)).containment.setByLabel).toBe('the investigation owner');
   });
 });

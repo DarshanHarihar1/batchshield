@@ -1,9 +1,11 @@
 import {
   agentSharedSentence,
+  certifyHold,
   escapeIssueCount,
   EVIDENCE_LABEL,
   formatGrouped,
   normalizeSerial,
+  presentHold,
   type Containment,
   type ContainmentStatus,
   type Lot,
@@ -293,8 +295,38 @@ async function speakLots(deps: AppDeps, world: World, selected: Lot[]): Promise<
   }
   const shared = await sharedSentences(deps, world, ordered);
   const escapes = await cutInSentences(deps, world, ordered);
-  const message = [messageFor(raw), ...shared, ...escapes].filter((line) => line.length > 0).join(' ');
+  const holds = await holdHeadlines(deps, world, ordered);
+  const message = [messageFor(raw), ...shared, ...escapes, ...holds].filter((line) => line.length > 0).join(' ');
   return { ok: true, lots, message };
+}
+
+/** One certificate headline per open investigation. Counts only when a member lot is hidden. */
+async function holdHeadlines(deps: AppDeps, world: World, lots: readonly Lot[]): Promise<string[]> {
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const lot of lots) {
+    const investigationId = await deps.getOpenInvestigationId(lot.lotId);
+    const stored = investigationId ? await deps.getInvestigation(investigationId) : undefined;
+    if (!stored || stored.status !== 'OPEN' || seen.has(stored.investigationId)) continue;
+    seen.add(stored.investigationId);
+    const ranges = stored.containment?.ranges ?? [];
+    const certificate = certifyHold({
+      lots: world.lots,
+      units: world.units,
+      componentSignals: world.componentSignals,
+      investigation: stored,
+      ranges,
+    });
+    let countsOnly = false;
+    for (const row of certificate.required) {
+      if (!(await seesEveryUnitIssue(deps, world, row.lotId))) {
+        countsOnly = true;
+        break;
+      }
+    }
+    lines.push(presentHold(certificate, ranges, countsOnly).headline);
+  }
+  return lines;
 }
 
 async function cutInSentences(deps: AppDeps, world: World, lots: readonly Lot[]): Promise<string[]> {

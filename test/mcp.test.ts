@@ -117,7 +117,7 @@ describe('lot status', () => {
     await recomputeNow(h.deps);
     const inv = await h.lot();
     const full = await lotStatus({}, h.deps);
-    expect(full.message).toBe('1 suspected lot: B26-09, 5 units, 8.3× expected.');
+    expect(full.message).toBe('1 suspected lot: B26-09, 5 units, 8.3× expected. Not complete: 1 gap');
     expect(full.lots.map((lot) => lot.lotId)).toEqual(['B26-09']);
     const lot = fullLot(full.lots, 'B26-09');
     expect(lot.product).toBe('VoltHome Charger Gen-3');
@@ -135,7 +135,7 @@ describe('lot status', () => {
     h.hidden.add('20005');
     const partial = await lotStatus({}, h.deps);
     expect(partial.lots).toEqual([{ lotId: 'B26-09', partial: true, visible: 5, total: 6 }]);
-    expect(partial.message).toBe('1 lot is partly visible.');
+    expect(partial.message).toBe('1 lot is partly visible. Not complete: 1 gap');
     const body = JSON.stringify(partial);
     expect(body).not.toContain('VoltHome');
     expect(body).not.toContain('8.3');
