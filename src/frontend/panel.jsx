@@ -1342,6 +1342,7 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
           {shownGaps.length > 0 ? (
             <SectionMessage appearance="error" title="The hold leaves a gap">
               {shownGaps.map((line, index) => <Text key={`save-gap-${index}`}>{line}</Text>)}
+              <Text>To save it anyway, write a reason below. To close the gaps, use Hold the certified scope.</Text>
             </SectionMessage>
           ) : null}
           {shownGaps.length > 0 || storedReason ? (
@@ -1350,7 +1351,7 @@ function ContainmentSection({ containment, canEdit, partial, noteKey, busy, onNo
               <Textfield
                 id="bs-gap-reason"
                 key={`gap-${noteKey || 'none'}-${shownGaps.length}`}
-                defaultValue={storedReason}
+                defaultValue={gapDirty ? gapReason : storedReason}
                 isDisabled={busy}
                 onChange={(event) => {
                   setGapDirty(true);

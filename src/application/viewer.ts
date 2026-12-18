@@ -15,6 +15,7 @@ import {
   type ContainmentStatus,
   type EvidenceItem,
   type EvidenceKey,
+  EVIDENCE_LABEL,
   type EvidenceValue,
   type GuidanceView,
   type Investigation,
@@ -540,7 +541,7 @@ const STATE_WORDS: Record<string, string> = {
 
 /** Where the open request stands, in one sentence. Empty when nothing useful can be said. */
 export function thisRequestLine(
-  units: readonly Pick<PanelUnit, 'serial' | 'state' | 'canonicalIssueId'>[],
+  units: readonly (Pick<PanelUnit, 'serial' | 'state' | 'canonicalIssueId'> & { missingKeys?: readonly EvidenceKey[] })[],
   owned: Pick<Unit, 'unitId' | 'serial' | 'issueIds'> | undefined,
   unresolved: Pick<UnresolvedTicket, 'reason'> | undefined,
 ): string {
@@ -549,7 +550,10 @@ export function thisRequestLine(
   if (unresolved?.reason === 'LOT_UNKNOWN') return 'This request\'s serial matches no loaded lot, so it does not count yet.';
   if (!owned) return '';
   const row = units.find((unit) => unit.serial === owned.serial);
-  const words = row ? STATE_WORDS[row.state] : undefined;
+  const missing = row?.state === 'NEEDS_EVIDENCE' && row.missingKeys?.length
+    ? ` (missing: ${row.missingKeys.map((key) => EVIDENCE_LABEL[key]).join(', ')})`
+    : '';
+  const words = row ? STATE_WORDS[row.state] && `${STATE_WORDS[row.state]}${missing}` : undefined;
   const dup = owned.issueIds.length > 1 ? ` It is one of ${owned.issueIds.length} requests for the same unit.` : '';
   return words ? `This request: unit ${owned.serial}, ${words}.${dup}` : '';
 }

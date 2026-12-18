@@ -61,3 +61,11 @@ describe('shared lot hold line', () => {
     expect(sharedHoldLine(undefined, 'B26-10', 'BSI-1')).toMatch(/^Not held/);
   });
 });
+
+describe('this request, missing evidence', () => {
+  it('names what is missing', () => {
+    const units = [{ serial: 'S1', state: 'NEEDS_EVIDENCE' as const, canonicalIssueId: '1', missingKeys: ['INSTALLER_CERTIFIED' as const] }];
+    expect(thisRequestLine(units, { unitId: 'u', serial: 'S1', issueIds: ['1'] }, undefined))
+      .toBe('This request: unit S1, waiting for evidence (missing: installer certificate).');
+  });
+});
