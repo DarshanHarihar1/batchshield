@@ -12,3 +12,4 @@ export * from './decisions';
 export * from './plans';
 export * from './brief';
 export * from './explain';
+export * from './precedent';

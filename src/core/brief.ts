@@ -1,4 +1,6 @@
+import cpscRecalls from '../data/cpsc-recalls.json';
 import { EVIDENCE_LABEL, STATE_TEXT } from './explain';
+import { precedentKind, precedentParagraph, recallPrecedent } from './precedent';
 import type { EvidenceKey, Lot, Policy, SignalCalculation, Unit, UnitDecision, UnitState } from './types';
 
 export interface BriefFacts {
@@ -150,7 +152,18 @@ export function templateBrief(actionId: string, facts: BriefFacts): string {
     lines.push(`Lot ${sibling.lotId}: ${sibling.n} of ${sibling.shippedUnits} · ${times}× · ${plainStatus(sibling.status)}`);
   }
   lines.push(policyLine, `Facts from BatchShield's rules engine, checked ${formatYmdHm(facts.checkedAt)} UTC.`);
+  const precedent = precedentLine(facts);
+  if (precedent) lines.push(precedent);
   return lines.join('\n');
+}
+
+function precedentLine(facts: Pick<BriefFacts, 'product' | 'componentFamily' | 'n'>): string | undefined {
+  const stats = recallPrecedent(
+    cpscRecalls,
+    precedentKind({ product: facts.product, componentFamily: facts.componentFamily }),
+    facts.n,
+  );
+  return stats ? precedentParagraph(stats) : undefined;
 }
 
 function daysBetween(from: string | undefined, to: string | undefined): number | null {

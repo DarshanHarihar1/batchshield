@@ -18,14 +18,19 @@ import {
   type OutcomeKind,
   type PlanResult,
   type PlannedAction,
+  precedentCopy,
+  precedentKind,
+  recallPrecedent,
   type Policy,
   type Proposal,
+  type PrecedentCopy,
   type ReasonCode,
   type SafetyDecisionStatus,
   type Unit,
   type UnitState,
 } from '../core/index';
 import type { TicketRecord } from './ingest-ticket';
+import cpscRecalls from '../data/cpsc-recalls.json';
 import type { AppDeps } from './deps';
 import {
   issueIdsInLot,
@@ -121,6 +126,8 @@ export type PanelSafety = {
   setByLabel?: string;
   daysAfterFirstReport?: number;
   canSet: boolean;
+  /** Public recall comparison. Absent when this product has no precedent category. */
+  precedent?: PrecedentCopy;
 };
 
 export type PanelView =
@@ -685,7 +692,9 @@ async function fullViewOf(
     ...(lot.componentLot ? { componentLot: lot.componentLot } : {}),
     containment: containmentOf(world, lot.lotId, investigation, policy, accountId),
     ...(await sharedPartFor(deps, world, lot.lotId)),
-    ...(await canSeeSafety(deps, investigation) ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt) } : {}),
+    ...(await canSeeSafety(deps, investigation)
+      ? { safety: safetyOf(investigation, policy, accountId, signal.firstReportAt, lot, signal.n) }
+      : {}),
   };
 }
 
@@ -808,12 +817,16 @@ function safetyOf(
   policy: Policy | undefined,
   accountId: string,
   firstReportAt: string | undefined,
+  lot: Pick<Lot, 'product' | 'componentFamily'>,
+  lotReports: number,
 ): PanelSafety {
   const stored = investigation.safetyDecision;
   const view: PanelSafety = {
     status: stored?.status ?? 'NOT_ASSESSED',
     canSet: !!policy && accountId === policy.safetyReviewerAccountId,
   };
+  const stats = recallPrecedent(cpscRecalls, precedentKind(lot), lotReports);
+  if (stats) view.precedent = precedentCopy(stats);
   if (!stored) return view;
   view.setAt = stored.setAt;
   const label = whoSet(policy, stored);

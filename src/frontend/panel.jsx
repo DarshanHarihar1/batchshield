@@ -1248,6 +1248,18 @@ function SafetySection({ safety, safetyKey, busy, onSet, error, plainError: plai
         <Text>Only the safety reviewer can record this decision.</Text>
       )}
       {!safety.canSet ? fieldError(error, plain) : null}
+      {safety.precedent ? (
+        <Stack space="space.100">
+          <Heading as="h4" size="xsmall">Recall precedent</Heading>
+          <Text>{safety.precedent.headline}</Text>
+          <Text>{safety.precedent.position}</Text>
+          {safety.precedent.closest.map((recall) => (
+            <Link key={recall.url} href={recall.url} openNewTab>{`${recall.date} · ${recall.title}`}</Link>
+          ))}
+          <Text size="small" color="color.text.subtle">{safety.precedent.disclaimer}</Text>
+          <Text size="small" color="color.text.subtle">{safety.precedent.source}</Text>
+        </Stack>
+      ) : null}
     </Card>
   );
 }
