@@ -1,6 +1,7 @@
 import { gapFill } from './adapters/llm';
 import { deleteInvestigationRecord, deleteTicket, getConfig, getTicket, listInvestigations, putTicket } from './adapters/kvs';
 import { readIssueForIntake } from './adapters/jira';
+import { deleteLedger } from './adapters/ces';
 import type { BsConfig } from './application/config';
 import { ingestTicket, type IngestDeps } from './application/ingest-ticket';
 import { recompute } from './application/recompute';
@@ -39,6 +40,8 @@ export function intakeDeps(config: BsConfig): IngestDeps {
 async function forgetInvestigation(issueId: string): Promise<boolean> {
   const match = (await listInvestigations()).find((item) => item.investigationIssueId === issueId);
   if (!match) return false;
+  // Ids repeat for the same lot episode, so a kept ledger would make the next investigation skip its writes.
+  await deleteLedger(match.investigationId);
   await deleteInvestigationRecord(match.investigationId);
   return true;
 }

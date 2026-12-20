@@ -302,7 +302,7 @@ async function advanceDemoRunBody(
 
   if (later('ingest')) return progress(record, 'ingest');
 
-  for (const created of record.created) {
+  for (const created of hasStep(record, 'ingest') ? [] : record.created) {
     if (deps.nowMs() >= input.deadlineMs) return progress(record, 'ingest');
     if (await deps.getTicket(created.issueId)) continue;
     const result = await deps.ingest(created.issueId);
@@ -310,8 +310,10 @@ async function advanceDemoRunBody(
       return progress(record, 'ingest', { error: result.reason || result.outcome });
     }
   }
-  addStep(record, 'ingest');
-  await deps.putDemoRun(record);
+  if (!hasStep(record, 'ingest')) {
+    addStep(record, 'ingest');
+    await deps.putDemoRun(record);
+  }
 
   if (later('confirm')) return progress(record, 'confirm');
 

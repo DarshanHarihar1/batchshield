@@ -1,10 +1,36 @@
-import { chat, type Usage } from '@forge/llm';
+import { chat as rawChat, type Usage } from '@forge/llm';
+import { kvs } from '@forge/kvs';
 import { EVIDENCE_LABEL, type ChaseFacts, type UntrustedExtraction } from '../core/index';
 
 // 5.5 models reject temperature and top_p. Leave both off every chat() call.
 const SERIAL_RE = /^[A-Z0-9-]{4,40}$/;
 const BATCH_RE = /^[A-Z0-9-]{2,40}$/;
 const MODEL_TIMEOUT_MS = 8_000;
+
+// Hard monthly stop for AI spend. Forge has no billing cap, so the app enforces one.
+export const LLM_MONTHLY_CAP_USD = 2;
+// USD per 1M tokens [input, output], from the Forge LLMs pricing page.
+const PRICE: Record<string, [number, number]> = {
+  'claude-haiku-5-5': [0.5, 2.5],
+  'claude-sonnet-5-5': [2, 10],
+};
+
+function spendKey(): string {
+  return `bs:v1:llm-spend:${new Date().toISOString().slice(0, 7)}`;
+}
+
+// ponytail: read-then-write, so parallel calls can undercount a little; the $1/hour Forge quota bounds the drift.
+async function chat(request: Parameters<typeof rawChat>[0]): ReturnType<typeof rawChat> {
+  const key = spendKey();
+  const spent = (await kvs.get<number>(key)) ?? 0;
+  if (spent >= LLM_MONTHLY_CAP_USD) throw new Error('Monthly AI budget reached');
+  const response = await rawChat(request);
+  const [inRate, outRate] = PRICE[request.model] ?? [5, 25];
+  const usage = response?.usage;
+  const cost = ((usage?.input_tokens ?? 0) * inRate + (usage?.output_tokens ?? 0) * outRate) / 1_000_000;
+  if (cost > 0) await kvs.set(key, ((await kvs.get<number>(key)) ?? 0) + cost);
+  return response;
+}
 
 export type FaultCodeOption = { code: string; label?: string };
 

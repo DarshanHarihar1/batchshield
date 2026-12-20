@@ -4,6 +4,14 @@ vi.mock('@forge/llm', () => ({
   chat: vi.fn(),
 }));
 
+const store = new Map<string, unknown>();
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    get: vi.fn(async (key: string) => store.get(key)),
+    set: vi.fn(async (key: string, value: unknown) => { store.set(key, value); }),
+  },
+}));
+
 import { chat } from '@forge/llm';
 import { briefWording, evidenceRequestWording, gapFill } from '../src/adapters/llm';
 
@@ -11,6 +19,20 @@ const chatMock = vi.mocked(chat);
 
 beforeEach(() => {
   chatMock.mockReset();
+  store.clear();
+});
+
+describe('monthly AI budget', () => {
+  it('stops calling the model once the month is over the cap', async () => {
+    chatMock.mockResolvedValue({
+      choices: [{ message: { content: 'hi' } }],
+      usage: { input_tokens: 1_000_000, output_tokens: 0 },
+    } as never);
+    expect((await briefWording({})).ok).toBe(true); // sonnet: $2 spent
+    const second = await briefWording({});
+    expect(second.ok).toBe(false);
+    expect(chatMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('model failures', () => {
