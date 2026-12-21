@@ -1,5 +1,7 @@
 # BatchShield
 
+![BatchShield](thumbnail.png)
+
 BatchShield is a Forge app for Jira Service Management. It watches hardware return (RMA) requests, spots when one manufacturing lot is coming back far more often than its baseline, and opens a restricted investigation with a linked product-safety assessment. For each returned unit it shows which repair route the evidence supports (field repair kit, replacement, or more evidence needed) and why. Nothing is routed until a named approver approves the plan.
 
 A suspected lot signal is not a confirmed defect. BatchShield says so everywhere it reports one.
@@ -17,6 +19,7 @@ A suspected lot signal is not a confirmed defect. BatchShield says so everywhere
 - **Records the fix cut-in**: enter the first serial built with the fix. Reports from units built after it show the fix did not hold, and those units stay in the safety scope.
 - **Recall precedent**: the safety assessment compares the lot's report count with 94 public U.S. CPSC recall notices for chargers, power supplies and power banks with fire, burn or shock hazards (a bundled public-domain snapshot, so nothing leaves Atlassian). Example: "33 recalls; the median firm had received 6 reports when it recalled. This lot has 10." The three closest notices are linked. It is labelled precedent, not legal advice and not a filing.
 - **Next step**: the panel opens with the one thing the viewer should do now, such as closing a hold gap, approving the plan or getting evidence, and a line saying where the open request stands.
+- **BatchShield lots page** (Apps → BatchShield lots): every lot with its count against the expected rate, the shared part batch, the estimates, the open investigation, and the hold check.
 - **Rovo agent** (`BatchShield`): lists suspected lots, explains units, checks a hold, drafts the customer evidence request as an internal comment, and writes the safety brief. It acts as the signed-in user and never posts the same thing twice. Before it suggests any hold it checks it, and it refuses a hold that leaves a gap, naming the units left out.
 - **MCP tools**: the same five actions are available to Rovo Studio agents and to external MCP clients such as Claude or Cursor. See [SKILL.md](SKILL.md).
 
@@ -116,4 +119,5 @@ forge deploy -e development
 ## Limits
 
 - Portal group placement of the request type is manual.
+- AI spend is capped at $2 a month per site. Once it is reached, the evidence request draft and the safety brief use plain templates, and a serial missing from a request is left for a person to fill in. The rules keep working.
 - The LLM does two things: it words the evidence request draft and the safety brief summary, and it reads a missing serial or fault code from the customer's own text. A value read that way is always marked unconfirmed and must be confirmed by a person before a unit can be eligible. Eligibility, counts and dollar figures come from rules, never from the model.

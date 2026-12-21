@@ -22,6 +22,10 @@ Each lot includes the product, status, units counted, shipped units, multiplier,
 
 A lot whose unit tickets the caller cannot all see comes back as `lotId`, `partial: true`, `visible`, and `total` only.
 
+### bs-check-hold
+
+Checks whether a hold covers every unit tied to the suspect part batch (complete) and holds nothing extra (minimal). Pass `lotId` or `issueKey`. Pass `ranges` to check a proposal, for example `B26-09 all; B26-10 VH3-B2610-00101-VH3-B2610-00150`. Leave `ranges` empty to check the stored hold. Each gap names the reported serials that prove it.
+
 ### bs-explain-unit
 
 Explains one unit or the units on an issue: which rule applied, which evidence is missing, and its source. Pass `issueKey`, or `serial` for one unit.
@@ -37,9 +41,10 @@ Writes or updates the safety assessment brief on the open investigation. Pass `i
 ## Flow
 
 1. `bs-lot-status` to see which lots look suspicious and what is pending.
-2. `bs-explain-unit` with an `issueKey` or `serial` from that lot.
-3. `bs-draft-evidence-request` for a unit that needs evidence.
-4. `bs-safety-brief` with the `issueKey` or `lotId` when the safety assessment should be updated.
+2. `bs-check-hold` before suggesting any hold.
+3. `bs-explain-unit` with an `issueKey` or `serial` from that lot.
+4. `bs-draft-evidence-request` for a unit that needs evidence.
+5. `bs-safety-brief` with the `issueKey` or `lotId` when the safety assessment should be updated.
 
 ## Rules
 
@@ -48,6 +53,7 @@ Writes or updates the safety assessment brief on the open investigation. Pass `i
 - Drafts are internal. A person sends them.
 - If a tool returns `NOT_VISIBLE`, say the caller cannot see every ticket involved.
 - Never invent numbers, serials, or dates.
+- Never suggest a hold that leaves a gap. Say which units would be left out.
 
 ## Automation
 
